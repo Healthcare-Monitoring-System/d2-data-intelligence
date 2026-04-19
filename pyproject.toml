@@ -1,0 +1,28 @@
+# D2 monorepo-style layout: Python package lives under src/d2
+# Editable install: pip install -e ".[dev]"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "d2-intelligence"
+version = "0.1.0"
+description = "Group D2 — Data & Intelligence (vitals, ML, streaming, API)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=7.0",
+  "httpx>=0.24",
+  "ruff>=0.1.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

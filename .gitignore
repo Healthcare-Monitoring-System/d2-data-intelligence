@@ -1,1 +1,44 @@
+# Local MIMIC / raw extracts (large; not in repo)
 dataset/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+env/
+
+# Secrets and local config (copy from .env.example)
+.env
+.env.local
+
+# ML artifacts (store in shared artifact store or release assets; optional: commit small demo checkpoints)
+checkpoints/
+*.pt
+*.pth
+mlruns/
+.wandb/
+
+# Large generated datasets — keep small samples only if needed; use DVC or shared drive for full CSV
+data/processed/*.csv
+data/raw/*
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Testing / coverage
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Keep directory placeholders
+!data/raw/.gitkeep
+!data/processed/.gitkeep

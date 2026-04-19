@@ -1,0 +1,30 @@
+# D2 Data & Intelligence — pin versions in production; loose pins for dev
+# Install: python -m venv .venv && .venv\Scripts\activate && pip install -r requirements.txt
+
+# Core
+pandas>=2.0
+numpy>=1.24
+
+# API service (member: API + integration)
+fastapi>=0.100
+uvicorn[standard]>=0.22
+pydantic-settings>=2.0
+
+# ML (member: PyTorch track)
+torch>=2.0
+
+# Streaming (member: Kafka track)
+kafka-python>=2.0
+
+# Database (member: Postgres track)
+sqlalchemy>=2.0
+asyncpg>=0.29
+psycopg2-binary>=2.9
+
+# Observability (optional early; tighten with D4)
+prometheus-client>=0.17
+opentelemetry-api>=1.20
+
+# Dev / test
+pytest>=7.0
+httpx>=0.24
