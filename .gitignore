@@ -25,6 +25,9 @@ mlruns/
 data/processed/*.csv
 data/raw/*
 
+# Allow the small committed sample dataset (used for tests/demo)
+!data/processed/training_dataset.csv
+
 # IDE / OS
 .idea/
 .vscode/

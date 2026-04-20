@@ -15,7 +15,7 @@ medical_d2/
 │   └── REPOSITORY_STRUCTURE.md
 ├── data/
 │   ├── raw/                  # Gitignored large inputs — team uses shared storage or LFS
-│   └── processed/            # Generated CSV / parquet for training (default: gitignored)
+│   └── processed/            # Generated CSV / parquet for training (default: gitignored; small sample CSV may be committed)
 ├── configs/                  # YAML/JSON for training and service tuning (optional)
 ├── notebooks/                # Exploratory analysis — not production code paths
 ├── scripts/                  # One-off maintenance and dataset build scripts
