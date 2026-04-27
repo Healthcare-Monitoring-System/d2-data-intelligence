@@ -1,3 +1,4 @@
 spo2, pulse = 0  => No finger-touch
 Temp = Environmental temp => probe not connected to body
 ax,ay, az,  g x, g y , g z can be ignored when designing the database
+1 record per second
