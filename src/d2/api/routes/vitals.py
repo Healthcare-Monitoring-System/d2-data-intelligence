@@ -1,32 +1,62 @@
 """
-Vitals ingestion and scoring REST endpoints — primary contract for D3.
+Vitals REST endpoints — primary contract for D3.
 
-TODO (API track):
-  1) POST /v1/vitals/ingest — accept D1-shaped payload; validate; optionally push to Kafka for async path.
-  2) GET /v1/patients/{id}/latest — return enriched VitalReading + scores.
-  3) GET /v1/patients/{id}/history — paginated time series for charts.
-  4) GET /v1/doctors/{id}/summary — PatientSummary counts for dashboard cards.
-
-Request/response models should mirror docs/INTEGRATION_D3.md (Pydantic models in d2.api.schemas).
-
-TODO (Auth): depend on a get_current_user / verify_token dependency from d2.api.deps once Keycloak is wired.
+The worker writes to the same `vitals_readings` and `alerts` tables, so these
+endpoints are read-only views over its output. Keep response shapes aligned
+with `docs/INTEGRATION_D3.md`.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
+
+from d2.api.deps import DbSession
+from d2.api.schemas import (
+    Alert,
+    DashboardSummary,
+    HistoryResponse,
+    LatestResponse,
+    VitalReading,
+)
+from d2.db import repository
 
 router = APIRouter()
 
 
-@router.post("/vitals/score")
-async def score_vitals_placeholder() -> dict[str, str]:
-    """
-    Placeholder — replace with real body model and call into d2.features + d2.models.inference + d2.db.
+@router.get("/devices/{device_id}/latest", response_model=LatestResponse)
+async def get_latest(device_id: str, session: DbSession) -> LatestResponse:
+    row = await repository.get_latest_for_device(session, device_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"no readings for device {device_id!r}")
+    return LatestResponse(reading=VitalReading.model_validate(row))
 
-    Returns 501 until implemented so clients fail explicitly during integration.
-    """
-    raise HTTPException(
-        status_code=501,
-        detail="Implement score endpoint: wire features, model inference, and persistence.",
-    )
+
+@router.get("/devices/{device_id}/history", response_model=HistoryResponse)
+async def get_history(
+    device_id: str,
+    session: DbSession,
+    minutes: int = Query(60, ge=1, le=10080),
+    limit: int = Query(1000, ge=1, le=10000),
+) -> HistoryResponse:
+    rows = await repository.get_history(session, device_id, minutes=minutes, limit=limit)
+    items = [VitalReading.model_validate(r) for r in rows]
+    return HistoryResponse(items=items, count=len(items))
+
+
+@router.get("/dashboard/summary", response_model=DashboardSummary)
+async def get_dashboard_summary(
+    session: DbSession,
+    minutes: int = Query(15, ge=1, le=10080),
+) -> DashboardSummary:
+    counts = await repository.get_dashboard_summary(session, minutes=minutes)
+    return DashboardSummary(window_minutes=minutes, **counts)
+
+
+@router.get("/alerts", response_model=list[Alert])
+async def get_alerts(
+    session: DbSession,
+    device_id: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=500),
+) -> list[Alert]:
+    rows = await repository.list_alerts(session, device_id=device_id, limit=limit)
+    return [Alert.model_validate(r) for r in rows]

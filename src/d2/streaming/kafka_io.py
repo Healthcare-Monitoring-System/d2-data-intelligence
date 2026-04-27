@@ -1,26 +1,70 @@
 """
-Low-level Kafka producer/consumer helpers.
+Kafka producer/consumer factories.
 
-TODO (Streaming track):
-  1) Producer: publish validated messages to vitals.scored or alerts topics.
-  2) Consumer: subscribe to vitals.raw; deserialize JSON; call feature + inference pipeline.
-  3) Handle retries, commit offsets after successful DB write + outbound publish (idempotency keys).
-  4) Add metrics: messages_in, lag, processing_seconds (Prometheus counters/histograms).
+SSL config follows the pattern from
+`Kafka stream and database/D2_Group_Consumer/remote_access/consumer_cloud.py`,
+which is what D1 already validated against the Aiven cluster. Cert paths come
+from `Settings` (env-driven) — never hardcode credentials here.
 
-Security (with D4):
-  - Use SASL_SSL or mTLS as required; credentials from environment / Vault — never hardcode.
+Consumer is configured for **at-least-once** semantics: auto-commit is OFF,
+the worker calls `consumer.commit()` only after a successful DB write.
 """
 
 from __future__ import annotations
 
+import json
+import logging
 from typing import Any
 
+from kafka import KafkaConsumer, KafkaProducer
 
-def create_consumer(settings: Any) -> Any:
-    """Return a configured kafka-python KafkaConsumer (or aiokafka)."""
-    raise NotImplementedError("Implement create_consumer using d2.config.get_settings()")
+from d2.config import Settings
+
+log = logging.getLogger(__name__)
 
 
-def create_producer(settings: Any) -> Any:
-    """Return a configured KafkaProducer."""
-    raise NotImplementedError("Implement create_producer")
+def _ssl_kwargs(settings: Settings) -> dict[str, Any]:
+    if settings.kafka_security_protocol.upper() == "PLAINTEXT":
+        return {"security_protocol": "PLAINTEXT"}
+    kwargs: dict[str, Any] = {"security_protocol": settings.kafka_security_protocol}
+    if settings.kafka_ssl_cafile:
+        kwargs["ssl_cafile"] = settings.kafka_ssl_cafile
+    if settings.kafka_ssl_certfile:
+        kwargs["ssl_certfile"] = settings.kafka_ssl_certfile
+    if settings.kafka_ssl_keyfile:
+        kwargs["ssl_keyfile"] = settings.kafka_ssl_keyfile
+    return kwargs
+
+
+def create_consumer(settings: Settings) -> KafkaConsumer:
+    """Subscribe to the raw vitals topic. Manual offset commits."""
+    log.info(
+        "creating Kafka consumer bootstrap=%s topic=%s group=%s",
+        settings.kafka_bootstrap_servers,
+        settings.kafka_topic_vitals_raw,
+        settings.kafka_consumer_group,
+    )
+    return KafkaConsumer(
+        settings.kafka_topic_vitals_raw,
+        bootstrap_servers=settings.kafka_bootstrap_servers.split(","),
+        group_id=settings.kafka_consumer_group,
+        value_deserializer=lambda v: json.loads(v.decode("utf-8")),
+        enable_auto_commit=False,
+        auto_offset_reset="latest",
+        request_timeout_ms=30000,
+        session_timeout_ms=15000,
+        **_ssl_kwargs(settings),
+    )
+
+
+def create_producer(settings: Settings) -> KafkaProducer:
+    """Producer used for vitals.scored and alerts. acks=all + retries for safety."""
+    log.info("creating Kafka producer bootstrap=%s", settings.kafka_bootstrap_servers)
+    return KafkaProducer(
+        bootstrap_servers=settings.kafka_bootstrap_servers.split(","),
+        value_serializer=lambda v: json.dumps(v, default=str).encode("utf-8"),
+        acks="all",
+        linger_ms=20,
+        retries=5,
+        **_ssl_kwargs(settings),
+    )

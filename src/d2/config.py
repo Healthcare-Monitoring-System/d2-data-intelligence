@@ -18,7 +18,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Application settings — override via .env (see .env.example)."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        protected_namespaces=("settings_",),
+    )
 
     # API
     api_host: str = "0.0.0.0"
@@ -27,6 +32,7 @@ class Settings(BaseSettings):
 
     # PostgreSQL (member: DB track)
     database_url: str = "postgresql+asyncpg://d2:d2@localhost:5432/d2_vitals"
+    pg_ssl_required: bool = False
 
     # Kafka (member: streaming track)
     kafka_bootstrap_servers: str = "localhost:9092"
@@ -34,6 +40,10 @@ class Settings(BaseSettings):
     kafka_topic_vitals_scored: str = "vitals.scored"
     kafka_topic_alerts: str = "alerts"
     kafka_consumer_group: str = "d2-scoring-workers"
+    kafka_security_protocol: str = "PLAINTEXT"  # SSL | SASL_SSL | PLAINTEXT
+    kafka_ssl_cafile: str | None = None
+    kafka_ssl_certfile: str | None = None
+    kafka_ssl_keyfile: str | None = None
 
     # ML (member: ML track) — path to checkpoint or artifact registry URI
     model_checkpoint_path: str = "./checkpoints/model.pt"
@@ -44,3 +54,8 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Cached settings singleton for FastAPI Depends() or workers."""
     return Settings()
+
+
+def sync_database_url(url: str) -> str:
+    """Convert an async SQLAlchemy URL to its sync form (used by the migration runner)."""
+    return url.replace("+asyncpg", "").replace("+psycopg", "")
