@@ -56,6 +56,12 @@ class DashboardSummary(BaseModel):
     window_minutes: int = Field(15, ge=1, le=10080)
 
 
+class DeviceInfo(BaseModel):
+    device_id: str
+    last_seen: datetime
+    reading_count: int
+
+
 class Alert(BaseModel):
     id: int
     device_id: str
