@@ -1,189 +1,255 @@
 # Connect to D2's database — guide for the model-training member
 
-You're the team member training/running the ML model. Your job is to **read raw vital
-readings out of D2's Postgres database, score them with your model, then send the
-scored results to D3** (the frontend team).
+You're the team member training/running the ML model. Your job is to:
 
-This guide shows you the simplest way to do that. You can use either the **REST API**
-(easiest, no DB driver needed) or **direct SQL** (faster for big batches).
+1. **Read** raw vital readings out of D2's PostgreSQL database.
+2. **Score** them with your model.
+3. **Send** the scored output directly to D3 (the frontend team).
 
----
-
-## 1. Two ways to read data
-
-### Option A — REST API (recommended for first version)
-
-You don't need the DB password or any SQL. Just hit HTTP endpoints. The person
-running the API will give you a base URL like `http://localhost:8000` (or an ngrok URL
-if they're hosting it on their laptop).
-
-The endpoints you'll use:
-
-| Endpoint | What it returns |
-|---|---|
-| `GET /v1/devices` | All known device IDs and how recently each one has been seen |
-| `GET /v1/devices/{device_id}/latest` | The single most recent reading for a device |
-| `GET /v1/devices/{device_id}/history?minutes=60&limit=1000` | Newest-first list of readings inside a time window |
-
-Try one in a browser:
-```
-http://localhost:8000/v1/devices
-```
-
-You'll get JSON like:
-```json
-[
-  {"device_id": "device_1", "last_seen": "2026-04-28T12:06:13Z", "reading_count": 30}
-]
-```
-
-### Option B — direct SQL (faster for batch jobs)
-
-Use this if you want to grab thousands of rows at once. You'll need the DB password
-(ask the person who set up the DigitalOcean Postgres).
-
-Connection details:
-```
-host:     d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com
-port:     25060
-database: defaultdb
-user:     doadmin
-password: <ask the DB owner>
-sslmode:  require
-```
+You'll connect to the database directly with SQL. No HTTP API required.
 
 ---
 
-## 2. Minimal Python example — REST path
+## Step 1 — Get the database password
+
+The DB password is held by the person who set up the DigitalOcean Postgres
+(the D2 database owner). Ask them on a private channel — **don't put it in
+GitHub, Discord, or any shared chat**.
+
+You'll need it for Step 3.
+
+---
+
+## Step 2 — Install the Python packages
+
+In your project's terminal (or virtual environment), install:
+
+```bash
+pip install sqlalchemy psycopg2-binary
+```
+
+That's it — `sqlalchemy` is the database client, `psycopg2-binary` is the
+PostgreSQL driver. No other dependencies needed.
+
+---
+
+## Step 3 — Build your connection URL
+
+Start with this template and **paste your password where it says `<PASSWORD>`**:
+
+```
+postgresql://doadmin:<PASSWORD>@d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com:25060/defaultdb?sslmode=require
+```
+
+Breakdown of each piece:
+
+| Part | Value | What it is |
+|---|---|---|
+| Protocol | `postgresql://` | We're talking to a PostgreSQL DB |
+| User | `doadmin` | Admin user — you'll have read access |
+| Password | `<PASSWORD>` | What you got in Step 1 |
+| Host | `d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com` | DigitalOcean Managed Postgres |
+| Port | `25060` | Custom port (not the default 5432) |
+| Database | `defaultdb` | The DB name on that server |
+| `?sslmode=require` | required | DigitalOcean rejects connections without TLS |
+
+**Best practice — keep the password in an environment variable, not your code:**
+
+```bash
+# In your terminal, before running Python:
+export DATABASE_URL="postgresql://doadmin:THE_REAL_PASSWORD@d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com:25060/defaultdb?sslmode=require"
+```
+
+(On Windows PowerShell use `$env:DATABASE_URL = "..."`.)
+
+---
+
+## Step 4 — Test the connection
+
+Make a tiny script `test_connection.py`:
 
 ```python
-# pip install requests
-import requests
-
-BASE_URL = "http://localhost:8000"   # ask the API owner for the real URL
-
-# 1. Find devices
-devices = requests.get(f"{BASE_URL}/v1/devices").json()
-print("devices:", devices)
-
-# 2. Pull the last hour of readings for the first device
-device_id = devices[0]["device_id"]
-history = requests.get(
-    f"{BASE_URL}/v1/devices/{device_id}/history",
-    params={"minutes": 60, "limit": 1000},
-).json()
-
-print(f"got {history['count']} readings for {device_id}")
-# history["items"] is a list of reading dicts
-for row in history["items"][:3]:
-    print(row)
-```
-
-A reading dict looks like:
-```json
-{
-  "device_id": "device_1",
-  "ts": "2026-04-28T12:06:13.431786Z",
-  "pulse": 78,                  // bpm; 0 = no finger contact
-  "blood_oxygen": 96.04,        // %; 0 = no finger contact
-  "temperature": 36.6,          // °C; ~33-34 = probe off body
-  "is_falling": false,
-  "is_moving": true,
-  "contact_ok": true,           // pulse>0 AND blood_oxygen>0
-  "hr_status":   "normal",      // normal | warning | critical | null
-  "spo2_status": "normal",
-  "temp_status": "normal",
-  "overall_status": "normal",
-  "risk_score": null,           // <-- this is what you'll fill in
-  "model_version": "0.1.0"
-}
-```
-
----
-
-## 3. Minimal Python example — direct SQL path
-
-```python
-# pip install sqlalchemy asyncpg psycopg2-binary
+import os
 from sqlalchemy import create_engine, text
 
-DATABASE_URL = (
-    "postgresql://doadmin:<password>@"
-    "d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com:25060/"
-    "defaultdb?sslmode=require"
-)
-
+DATABASE_URL = os.environ["DATABASE_URL"]
 engine = create_engine(DATABASE_URL)
 
 with engine.connect() as conn:
+    result = conn.execute(text("SELECT COUNT(*) FROM vitals_readings"))
+    print(f"rows in vitals_readings: {result.scalar()}")
+```
+
+Run it:
+
+```bash
+python test_connection.py
+```
+
+You should see something like `rows in vitals_readings: 1304`. If you do,
+your connection works.
+
+If you don't, see [Troubleshooting](#troubleshooting) at the bottom.
+
+---
+
+## Step 5 — Understand the data
+
+There's one table you care about: **`vitals_readings`**. One row per second per
+device. Here's every column:
+
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | `BIGSERIAL` | Auto-incrementing PK |
+| `device_id` | `TEXT` | E.g. `"device_1"` |
+| `ts` | `TIMESTAMPTZ` | When the reading was taken (UTC) |
+| `pulse` | `INTEGER` | Heart rate, bpm. **`0` means no finger on sensor** |
+| `blood_oxygen` | `REAL` | SpO2 %. **`0.0` means no finger on sensor** |
+| `temperature` | `REAL` | °C. **~33-34 means probe off body** |
+| `is_falling` | `BOOLEAN` | Fall detected by the device's IMU |
+| `is_moving` | `BOOLEAN` | Movement detected |
+| `contact_ok` | `BOOLEAN` | **`true`** = real reading; **`false`** = no contact (use this to filter junk) |
+| `hr_status` | `TEXT` | `normal` / `warning` / `critical` / `null` |
+| `spo2_status` | `TEXT` | Same |
+| `temp_status` | `TEXT` | Same |
+| `overall_status` | `TEXT` | Worst of the three |
+| `risk_score` | `REAL` | **Currently `null`** — D2 isn't computing this; if you want to fill it in your output that's fine, just send to D3 |
+| `model_version` | `TEXT` | The version label of whatever scored the row |
+
+> ⚠️ **Two important rules from D1's hardware spec** — your model needs to handle these:
+>
+> 1. When the patient takes their finger off the sensor, `pulse` and `blood_oxygen`
+>    drop to `0`. These are not real readings of "0 bpm" — they're "no signal." The
+>    `contact_ok` column is `false` for these rows. **Easiest fix:** filter
+>    `WHERE contact_ok = true` in your queries.
+>
+> 2. When the temperature probe is off the body, it reads ambient room temperature
+>    (~33-34°C). The `temp_status` column will already say `"critical"` for these.
+>    Decide if your model should ignore them or learn from them.
+
+---
+
+## Step 6 — Read data for your model
+
+Three query patterns you'll use most. Adapt to your needs.
+
+### 6a. Get every device that has data
+
+```python
+with engine.connect() as conn:
     rows = conn.execute(text("""
-        SELECT device_id, ts, pulse, blood_oxygen, temperature,
-               is_falling, is_moving, contact_ok
+        SELECT device_id,
+               COUNT(*) AS readings,
+               MAX(ts) AS last_seen
         FROM vitals_readings
-        WHERE ts >= NOW() - INTERVAL '1 hour'
-        ORDER BY ts DESC
-        LIMIT 1000
+        GROUP BY device_id
+        ORDER BY last_seen DESC
     """)).mappings().all()
 
-print(f"loaded {len(rows)} rows")
-for row in rows[:3]:
+for row in rows:
     print(dict(row))
 ```
 
+### 6b. Get the latest N seconds for one device (windowed input)
+
+Most ML models want a window of recent readings (last 60 sec, last 5 min, etc.):
+
+```python
+DEVICE_ID = "device_1"
+WINDOW_SECONDS = 60
+
+with engine.connect() as conn:
+    rows = conn.execute(text("""
+        SELECT ts, pulse, blood_oxygen, temperature, is_falling, is_moving
+        FROM vitals_readings
+        WHERE device_id = :device_id
+          AND contact_ok = true
+          AND ts >= NOW() - make_interval(secs => :window)
+        ORDER BY ts ASC
+    """), {"device_id": DEVICE_ID, "window": WINDOW_SECONDS}).mappings().all()
+
+print(f"got {len(rows)} good readings in the last {WINDOW_SECONDS}s")
+```
+
+### 6c. Continuously poll for new readings (live scoring loop)
+
+For real-time scoring, keep track of the last `id` you saw and ask for newer ones:
+
+```python
+import time
+
+last_id = 0
+while True:
+    with engine.connect() as conn:
+        rows = conn.execute(text("""
+            SELECT id, device_id, ts, pulse, blood_oxygen, temperature,
+                   is_falling, is_moving, contact_ok
+            FROM vitals_readings
+            WHERE id > :last_id
+            ORDER BY id ASC
+            LIMIT 100
+        """), {"last_id": last_id}).mappings().all()
+
+    for row in rows:
+        if row["contact_ok"]:
+            score = my_model.predict(row)   # <-- your scoring code
+            send_to_d3(row, score)          # <-- step 7 below
+        last_id = row["id"]
+
+    time.sleep(1)   # poll once a second
+```
+
 ---
 
-## 4. Important data rules
+## Step 7 — Send your model's output to D3
 
-These come from D1's `Output_instructions.txt`. Your model needs to handle them:
+When you have a score, **POST it directly to D3's API**. Don't write back into D2's
+database — D2 is read-only for you.
 
-| Rule | What to do |
-|---|---|
-| `pulse = 0` or `blood_oxygen = 0` → no finger on sensor | Skip these rows, or treat as "device idle". The DB has `contact_ok = false` for these — easiest to filter `WHERE contact_ok = true`. |
-| `temperature ≈ 33.88` → probe off body | The `temp_status` will already be `critical` for these. Decide whether to feed them to your model or skip. |
-| Readings come in at roughly **1 per second per device**. | Your model probably wants windows (e.g. last 60 seconds), not single rows. Use the `history?minutes=N` endpoint or a time-windowed SQL query. |
+You need to ask the **frontend team** for:
 
----
+- Their base URL (something like `http://localhost:3001/api` for local, or a deployed URL)
+- The exact endpoint path (likely `POST /api/scored-vitals` or similar — they'll confirm)
+- The JSON shape they want
+- Any auth header (probably a JWT — they'll tell you)
 
-## 5. Sending your model's output to D3
+Minimal example:
 
-Once you've scored a reading, **post the result directly to D3's API** (the frontend
-team's endpoint — ask them for the URL). Don't write back into D2's database.
-
-A minimal example:
 ```python
 import requests
 
-D3_BASE_URL = "https://<d3's url>"   # ask the frontend team
+D3_BASE_URL = "https://ask-the-frontend-team.example.com"
 
-scored = {
-    "device_id": "device_1",
-    "ts": "2026-04-28T12:06:13Z",
-    "risk_score": 0.34,
-    "model_version": "v1.0",
-    "anomaly": False,
-}
-requests.post(f"{D3_BASE_URL}/api/scored-vitals", json=scored)
+def send_to_d3(reading: dict, score: float) -> None:
+    payload = {
+        "device_id":     reading["device_id"],
+        "ts":            reading["ts"].isoformat(),
+        "risk_score":    score,
+        "model_version": "v1.0",
+    }
+    response = requests.post(f"{D3_BASE_URL}/api/scored-vitals", json=payload)
+    response.raise_for_status()
 ```
 
-D3 will tell you the exact endpoint path, request shape, and any auth they need.
+---
+
+## Troubleshooting
+
+| Error you see | What's wrong | Fix |
+|---|---|---|
+| `psycopg2.OperationalError: SSL connection is required` | URL is missing the SSL flag | Add `?sslmode=require` at the end of your `DATABASE_URL` |
+| `psycopg2.OperationalError: FATAL: password authentication failed` | Wrong password, or it was rotated | Ask the DB owner for the current password and re-export `DATABASE_URL` |
+| `psycopg2.OperationalError: could not translate host name` | Typo in the host | Check the host string exactly: `d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com` |
+| `psycopg2.OperationalError: timeout expired` | Firewall / network issue | DigitalOcean has the DB open to all IPs. If you still time out, try a different network or ask the DB owner whether trusted-sources got restricted |
+| `KeyError: 'DATABASE_URL'` | You forgot to `export DATABASE_URL=...` before running | Set the env var, then re-run |
+| Query returns 0 rows | The `WHERE` filter is too tight, or D1's producer is paused | Try removing the `contact_ok` and time filters; if still 0, ask the DB owner if the worker is running |
+| `ModuleNotFoundError: No module named 'psycopg2'` | Driver not installed | `pip install psycopg2-binary` |
 
 ---
 
-## 6. Troubleshooting
+## Quick reference
 
-| Problem | Fix |
-|---|---|
-| `requests.exceptions.ConnectionError` on the API | API isn't running. Ask the API owner to start `python -m uvicorn d2.api.app:app --port 8000`. |
-| `404 no readings for device 'device_X'` | That device hasn't produced any readings yet. Check `GET /v1/devices` first. |
-| Empty `history` response | The time window may be too short. Try `?minutes=1440` (24h). Latest data may be older than 1h if D1's stream is paused. |
-| `psycopg2.OperationalError: SSL connection is required` | You forgot `?sslmode=require` in the URL. |
-| `password authentication failed` | The DB owner rotated the password. Ask them for the new one. |
-
----
-
-## 7. Quick reference
-
-- **API base URL**: `http://localhost:8000` (or whatever the API owner gives you)
-- **Live Swagger UI**: `http://localhost:8000/docs` — click any endpoint and "Try it out"
-- **Database direct**: `d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com:25060/defaultdb` (user `doadmin`, sslmode `require`)
-- **Tables**: `vitals_readings` (one row per second per device), `alerts` (subset that tripped a threshold)
+- **Connection URL template:** `postgresql://doadmin:<PASSWORD>@d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com:25060/defaultdb?sslmode=require`
+- **Table you read:** `vitals_readings`
+- **Always filter junk with:** `WHERE contact_ok = true`
+- **Don't write back to D2.** Send your output to D3 over HTTP.
