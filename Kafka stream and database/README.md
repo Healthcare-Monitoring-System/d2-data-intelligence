@@ -115,6 +115,19 @@ python -m uvicorn d2.api.app:app --port 8000
 python -m d2.streaming.worker
 ```
 
-Kafka topics the worker writes to (`vitals.scored`, `alerts`) must be created on the
-Aiven cluster by D1 — Aiven does not auto-create topics. Without them the worker
-still consumes + persists fine; only the secondary publish is skipped.
+Kafka topics the worker writes to (`vitals.scored`, `alerts`) are created on the
+Aiven cluster by D1. Retention on the Aiven free tier is capped, so:
+- `vitals.scored` — 1 day
+- `alerts` — 3 days
+
+Without those topics the worker still consumes + persists fine; only the secondary
+publish is skipped.
+
+---
+
+## Other docs in this folder
+
+- `HOW_TO_RUN.md` — full step-by-step to bring the API + worker + DB up from scratch.
+- `CONNECT_TO_DATABASE.md` — for the model-training member: how to read vitals from
+  this DB and push results onward to D3.
+- `DBEAVER_SETUP.md` — point-and-click DB browser setup for anyone on the team.
