@@ -36,6 +36,9 @@ def _ssl_kwargs(settings: Settings) -> dict[str, Any]:
     return kwargs
 
 
+_API_VERSION = (3, 7, 0)  # match D1's reference consumer; skips the flaky auto-detect
+
+
 def create_consumer(settings: Settings) -> KafkaConsumer:
     """Subscribe to the raw vitals topic. Manual offset commits."""
     log.info(
@@ -53,6 +56,7 @@ def create_consumer(settings: Settings) -> KafkaConsumer:
         auto_offset_reset="latest",
         request_timeout_ms=30000,
         session_timeout_ms=15000,
+        api_version=_API_VERSION,
         **_ssl_kwargs(settings),
     )
 
@@ -66,5 +70,6 @@ def create_producer(settings: Settings) -> KafkaProducer:
         acks="all",
         linger_ms=20,
         retries=5,
+        api_version=_API_VERSION,
         **_ssl_kwargs(settings),
     )
