@@ -80,6 +80,17 @@ _DASHBOARD_SUMMARY = text(
     """
 )
 
+_LIST_DEVICES = text(
+    """
+    SELECT device_id,
+           MAX(ts) AS last_seen,
+           COUNT(*) AS reading_count
+    FROM vitals_readings
+    GROUP BY device_id
+    ORDER BY last_seen DESC
+    """
+)
+
 _LIST_ALERTS = text(
     """
     SELECT id, device_id, ts, severity, reason, payload, acknowledged
@@ -137,6 +148,12 @@ async def get_dashboard_summary(session: AsyncSession, minutes: int = 15) -> dic
         key = status if status in counts else "unknown"
         counts[key] += int(n)
     return counts
+
+
+async def list_devices(session: AsyncSession) -> list[dict[str, Any]]:
+    """List all known devices with last-seen timestamp and reading count."""
+    result = await session.execute(_LIST_DEVICES)
+    return [dict(r) for r in result.mappings().all()]
 
 
 async def list_alerts(
