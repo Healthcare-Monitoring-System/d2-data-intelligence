@@ -1,28 +1,36 @@
 """
-Liveness/readiness endpoints for Kubernetes and load balancers.
+Liveness/readiness for K8s + load balancers.
 
-TODO (Platform):
-  - Readiness: check Postgres + Kafka connectivity when those dependencies are required to serve traffic.
+`/ready` actually pings the DB so a misconfigured DATABASE_URL fails fast at
+deploy time rather than at first traffic. We deliberately don't ping Kafka
+here — readiness is scoped to the API's own dependencies.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import logging
+
+from fastapi import APIRouter, Response, status
+from sqlalchemy import text
+
+from d2.api.deps import DbSession
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 @router.get("/health")
 def health() -> dict[str, str]:
-    """Basic liveness — returns 200 if process is up."""
     return {"status": "ok", "component": "d2-api"}
 
 
 @router.get("/ready")
-def ready() -> dict[str, str]:
-    """
-    TODO: verify DB and optional Kafka before marking ready.
-
-    For early development returning ok is fine; tighten before production deploy.
-    """
-    return {"status": "ok", "component": "d2-api", "note": "dependency checks not implemented"}
+async def ready(session: DbSession, response: Response) -> dict[str, str]:
+    try:
+        result = await session.execute(text("SELECT 1"))
+        result.scalar_one()
+    except Exception as exc:
+        log.warning("readiness DB check failed: %s", exc)
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {"status": "degraded", "component": "d2-api", "reason": "db_unreachable"}
+    return {"status": "ok", "component": "d2-api"}

@@ -1,16 +1,35 @@
 """
-Prometheus metrics registration.
+Prometheus metrics for the streaming worker (and, later, the API).
 
-TODO (Observability / Member 5 — see docs/MEMBER_ROLES.md):
-  - Define counters: scoring_requests_total, scoring_failures_total, kafka_messages_consumed_total.
-  - Define histograms: scoring_latency_seconds, kafka_handler_seconds.
-  - Expose registry on FastAPI /metrics and in stream worker HTTP sidecar or push gateway pattern.
-
-Example pattern (implement when ready):
-    from prometheus_client import Counter, Histogram
-    SCORING_LATENCY = Histogram("d2_scoring_latency_seconds", "Time to score one window")
+The API doesn't expose `/metrics` yet. For now the worker just records into the
+default registry; a future sidecar or `prometheus_client.start_http_server`
+call can publish them.
 """
 
 from __future__ import annotations
 
-# Placeholder: no-op until prometheus_client is wired in app startup.
+from prometheus_client import Counter, Histogram
+
+MESSAGES_PROCESSED = Counter(
+    "d2_kafka_messages_processed_total",
+    "Number of D1 vitals messages successfully scored and persisted.",
+    labelnames=("topic",),
+)
+
+MESSAGES_FAILED = Counter(
+    "d2_kafka_messages_failed_total",
+    "Number of D1 vitals messages that errored during processing.",
+    labelnames=("topic", "stage"),
+)
+
+ALERTS_EMITTED = Counter(
+    "d2_alerts_emitted_total",
+    "Alerts written to Postgres + the alerts Kafka topic.",
+    labelnames=("severity",),
+)
+
+PROCESSING_SECONDS = Histogram(
+    "d2_processing_seconds",
+    "End-to-end time to handle one D1 message (parse -> features -> score -> persist -> publish).",
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
+)
