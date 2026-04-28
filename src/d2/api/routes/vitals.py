@@ -14,6 +14,7 @@ from d2.api.deps import DbSession
 from d2.api.schemas import (
     Alert,
     DashboardSummary,
+    DeviceInfo,
     HistoryResponse,
     LatestResponse,
     VitalReading,
@@ -21,6 +22,14 @@ from d2.api.schemas import (
 from d2.db import repository
 
 router = APIRouter()
+
+
+@router.get("/devices", response_model=list[DeviceInfo])
+async def list_devices(session: DbSession) -> list[DeviceInfo]:
+    """List all known devices that have produced at least one reading.
+    Used by downstream services (e.g. the model service) to discover devices."""
+    rows = await repository.list_devices(session)
+    return [DeviceInfo.model_validate(r) for r in rows]
 
 
 @router.get("/devices/{device_id}/latest", response_model=LatestResponse)
