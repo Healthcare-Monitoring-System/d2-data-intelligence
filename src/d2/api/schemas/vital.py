@@ -19,8 +19,18 @@ class D1VitalData(BaseModel):
     timestamp: int = Field(..., description="Unix epoch ms")
     temperature: float = Field(..., description="°C (expected range: 35.0–40.0)")
     spo2: float = Field(..., description="% (expected range: 85–100)")
-    pulseRate: float = Field(..., validation_alias="pulse_rate", description="bpm (expected range: 40–180)")
-    motionData: MotionData = Field(..., validation_alias="motion_data", description="Motion sensor readings")
+    pulseRate: float = Field(
+        ...,
+        validation_alias="pulse_rate",
+        serialization_alias="pulse_rate",
+        description="bpm (expected range: 40–180)"
+    )
+    motionData: MotionData = Field(
+        ...,
+        validation_alias="motion_data",
+        serialization_alias="motion_data",
+        description="Motion sensor readings"
+    )
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
@@ -38,8 +48,16 @@ class VitalReading(VitalReadingBase):
     and trend analysis.
     """
 
-    patientId: str = Field(..., validation_alias="patient_id", description="Patient ID, e.g. 'P001'")
-    deviceId: Optional[str] = Field(None, validation_alias="device_id", description="Device ID, e.g. 'DEV001'")
+    patientId: str = Field(
+        ...,
+        validation_alias="patient_id",
+        description="Patient ID, e.g. 'P001'"
+    )
+    deviceId: Optional[str] = Field(
+        None,
+        validation_alias="device_id",
+        description="Device ID, e.g. 'DEV001'"
+    )
     status: Literal["normal", "warning", "critical"] = Field(
         ..., description="Status computed by D2"
     )
