@@ -12,8 +12,8 @@ class AlertPayload(BaseModel):
     D3 automatically adds `id`, `timestamp`, and `acknowledged: false` on receipt.
     """
 
-    patientId: str = Field(..., alias="patient_id", description="Patient ID, e.g. 'P001'")
-    patientName: str = Field(..., alias="patient_name", description="Patient name, e.g. 'John Doe'")
+    patientId: str = Field(..., validation_alias="patient_id", description="Patient ID, e.g. 'P001'")
+    patientName: str = Field(..., validation_alias="patient_name", description="Patient name, e.g. 'John Doe'")
     message: str = Field(
         ..., description="Human-readable message, e.g. 'Heart rate critically high: 135 bpm'"
     )

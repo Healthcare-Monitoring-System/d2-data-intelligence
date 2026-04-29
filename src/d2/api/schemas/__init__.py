@@ -1,15 +1,21 @@
 """API schemas for D2 services."""
 
-from .patient import Patient, PatientSummary
+from .patient import Patient, PatientSummary, PatientListResponse
 from .vital import VitalReading, VitalReadingBase, D1VitalData
 from .alert import Alert, AlertPayload
+from .device import DeviceInfo, LatestResponse, HistoryResponse, DashboardSummary
 
 __all__ = [
     "Patient",
     "PatientSummary",
+    "PatientListResponse",
     "VitalReading",
     "VitalReadingBase",
     "D1VitalData",
     "Alert",
     "AlertPayload",
+    "DeviceInfo",
+    "LatestResponse",
+    "HistoryResponse",
+    "DashboardSummary",
 ]

@@ -27,16 +27,22 @@ class Patient(BaseModel):
     status: str = Field(
         ..., description="Latest risk status: 'critical', 'warning', or 'normal'"
     )
-    assignedDoctor: Optional[str] = Field(None, alias="assigned_doctor", description="Doctor ID, e.g. 'D001'")
-    assignedDoctorName: Optional[str] = Field(None, alias="assigned_doctor_name", description="Doctor's full name")
-    admissionDate: str = Field(..., alias="admission_date", description="ISO 8601 date")
-    roomNumber: Optional[str] = Field(None, alias="room_number", description="Hospital room number")
-    contactNumber: Optional[str] = Field(None, alias="contact_number", description="Contact phone number")
-    emergencyContact: Optional[EmergencyContact] = Field(None, alias="emergency_contact", description="Emergency contact details")
+    assignedDoctor: Optional[str] = Field(None, validation_alias="assigned_doctor", description="Doctor ID, e.g. 'D001'")
+    assignedDoctorName: Optional[str] = Field(None, validation_alias="assigned_doctor_name", description="Doctor's full name")
+    admissionDate: str = Field(..., validation_alias="admission_date", description="ISO 8601 date")
+    roomNumber: Optional[str] = Field(None, validation_alias="room_number", description="Hospital room number")
+    contactNumber: Optional[str] = Field(None, validation_alias="contact_number", description="Contact phone number")
+    emergencyContact: Optional[EmergencyContact] = Field(None, validation_alias="emergency_contact", description="Emergency contact details")
     devices: list[str] = Field(default_factory=list, description="Array of assigned device IDs")
-    lastUpdated: str = Field(..., alias="last_updated", description="ISO 8601 datetime")
+    lastUpdated: str = Field(..., validation_alias="last_updated", description="ISO 8601 datetime")
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+
+class PatientListResponse(BaseModel):
+    """Response containing list of patients."""
+
+    patients: list[Patient] = Field(..., description="List of patient objects")
 
 
 class PatientSummary(BaseModel):
