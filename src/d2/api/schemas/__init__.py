@@ -4,6 +4,7 @@ from .patient import Patient, PatientSummary, PatientListResponse
 from .vital import VitalReading, VitalReadingBase, D1VitalData
 from .alert import Alert, AlertPayload, LiveAlert, AcknowledgeAlertResponse
 from .device import DeviceInfo, LatestResponse, HistoryResponse, DashboardSummary
+from .report import ReportData, VitalsReport, VitalDataPoint, VitalStatistics, ReportPeriod
 
 __all__ = [
     "Patient",
@@ -20,4 +21,9 @@ __all__ = [
     "LatestResponse",
     "HistoryResponse",
     "DashboardSummary",
+    "ReportData",
+    "VitalsReport",
+    "VitalDataPoint",
+    "VitalStatistics",
+    "ReportPeriod",
 ]
