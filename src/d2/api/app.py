@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 
-from d2.api.routes import health, vitals, vitals_routes, patients
+from d2.api.routes import health, vitals, vitals_routes, patients, alerts
 
 
 def create_app() -> FastAPI:
@@ -27,6 +27,7 @@ def create_app() -> FastAPI:
     app.include_router(vitals.router, prefix="/v1", tags=["vitals"])
     app.include_router(vitals_routes.router, prefix="/api", tags=["vitals"])
     app.include_router(patients.router, prefix="/api", tags=["patients"])
+    app.include_router(alerts.router, prefix="/api", tags=["alerts"])
     return app
 
 

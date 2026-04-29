@@ -1,6 +1,6 @@
 """FastAPI routers — one file per resource area for cleaner PRs from parallel branches."""
 
-from . import health, vitals, vitals_routes, patients
+from . import health, vitals, vitals_routes, patients, alerts
 
-__all__ = ["health", "vitals", "vitals_routes", "patients"]
+__all__ = ["health", "vitals", "vitals_routes", "patients", "alerts"]
 
