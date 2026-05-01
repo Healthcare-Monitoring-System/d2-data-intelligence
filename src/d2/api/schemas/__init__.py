@@ -2,7 +2,7 @@
 
 from .patient import Patient, PatientSummary, PatientListResponse
 from .vital import VitalReading, VitalReadingBase, D1VitalData
-from .alert import Alert, AlertPayload, LiveAlert, AcknowledgeAlertResponse
+from .alert import Alert, AlertPayload, LiveAlert, AcknowledgeAlertResponse, LegacyAlert
 from .device import DeviceInfo, LatestResponse, HistoryResponse, DashboardSummary
 from .report import ReportData, VitalsReport, VitalDataPoint, VitalStatistics, ReportPeriod
 
@@ -17,6 +17,7 @@ __all__ = [
     "AlertPayload",
     "LiveAlert",
     "AcknowledgeAlertResponse",
+    "LegacyAlert",
     "DeviceInfo",
     "LatestResponse",
     "HistoryResponse",

@@ -36,7 +36,7 @@ class HistoryResponse(BaseModel):
 class DashboardSummary(BaseModel):
     """Dashboard summary statistics."""
 
-    windowMinutes: int = Field(..., validation_alias="window_minutes")
+    windowMinutes: int = Field(..., validation_alias="window_minutes", serialization_alias="window_minutes")
     critical: int = 0
     warning: int = 0
     normal: int = 0

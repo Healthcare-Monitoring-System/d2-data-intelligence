@@ -63,3 +63,21 @@ class AcknowledgeAlertResponse(BaseModel):
     message: Optional[str] = Field(None, description="Optional status message")
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+
+class LegacyAlert(BaseModel):
+    """Legacy alert schema for v1 API (database schema).
+
+    This matches the vitals_readings alerts table structure used by the v1 endpoints.
+    Different from LiveAlert which is for D3 integration.
+    """
+
+    id: int = Field(..., description="Alert ID from database")
+    device_id: str = Field(..., description="Device ID, e.g. 'device_1'")
+    ts: datetime = Field(..., description="Timestamp when alert triggered")
+    severity: Literal["critical", "warning", "info"] = Field(..., description="Alert severity")
+    reason: str = Field(..., description="Reason for alert, e.g. 'spo2<90'")
+    payload: dict = Field(..., description="Additional alert data")
+    acknowledged: bool = Field(default=False, description="Whether alert acknowledged")
+
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
