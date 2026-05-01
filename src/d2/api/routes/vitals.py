@@ -11,6 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 
 from d2.api.deps import DbSession
+from d2.api.converters import normalized_legacy_severity
 from d2.api.schemas.vitals_v1 import V1VitalReading, V1LatestResponse, V1HistoryResponse
 from d2.api.schemas import DashboardSummary, LegacyAlert
 from d2.db import repository
@@ -54,4 +55,11 @@ async def get_alerts(
     limit: int = Query(50, ge=1, le=500),
 ) -> list[LegacyAlert]:
     rows = await repository.list_alerts(session, device_id=device_id, limit=limit)
-    return [LegacyAlert.model_validate(r) for r in rows]
+    resolved: list[LegacyAlert] = []
+    for r in rows:
+        d = dict(r)
+        for k in ("patient_id", "patient_full_name"):
+            d.pop(k, None)
+        d["severity"] = normalized_legacy_severity(d.get("severity"))
+        resolved.append(LegacyAlert.model_validate(d))
+    return resolved

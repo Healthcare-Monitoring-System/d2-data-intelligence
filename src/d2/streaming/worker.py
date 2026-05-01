@@ -110,6 +110,7 @@ def build_alert(db_row: dict[str, Any]) -> dict[str, Any]:
         triggers.append("fall_detected")
     return {
         "device_id": db_row["device_id"],
+        "patient_id": db_row.get("patient_id"),
         "ts": db_row["ts"],
         "severity": db_row.get("overall_status") or "warning",
         "reason": "; ".join(triggers) or "threshold_breach",

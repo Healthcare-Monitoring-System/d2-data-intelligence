@@ -1,146 +1,98 @@
-"""Device management endpoints."""
+"""Device management endpoints — Postgres + vitals-derived activity."""
 
-from typing import List
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, HTTPException
 
+from d2.api.converters import device_row_to_api
+from d2.api.deps import DbSession
+from d2.api.id_utils import parse_patient_slug
 from d2.api.schemas import DeviceInfo
-
+from d2.db import repository
 
 router = APIRouter()
 
-# Mock devices database
-MOCK_DEVICES = [
-    DeviceInfo(
-        id="DEV001",
-        type="heart_rate",
-        name="CardioSense Pro",
-        status="connected",
-        batteryLevel=92,
-        signalStrength=95,
-        lastSync="2026-04-29T14:35:00Z",
-        assignedPatient="P001",
-        firmware="v2.1.0",
-    ),
-    DeviceInfo(
-        id="DEV002",
-        type="spo2",
-        name="OxyMonitor X2",
-        status="connected",
-        batteryLevel=78,
-        signalStrength=88,
-        lastSync="2026-04-29T14:34:15Z",
-        assignedPatient="P001",
-        firmware="v1.8.5",
-    ),
-    DeviceInfo(
-        id="DEV003",
-        type="temperature",
-        name="ThermoSync Plus",
-        status="connected",
-        batteryLevel=85,
-        signalStrength=92,
-        lastSync="2026-04-29T14:33:45Z",
-        assignedPatient="P002",
-        firmware="v3.0.2",
-    ),
-    DeviceInfo(
-        id="DEV004",
-        type="blood_pressure",
-        name="PressureWatch Pro",
-        status="disconnected",
-        batteryLevel=25,
-        signalStrength=30,
-        lastSync="2026-04-29T12:15:00Z",
-        assignedPatient="P003",
-        firmware="v1.5.1",
-    ),
-    DeviceInfo(
-        id="DEV005",
-        type="multi_sensor",
-        name="VitalHub 360",
-        status="connected",
-        batteryLevel=88,
-        signalStrength=94,
-        lastSync="2026-04-29T14:35:30Z",
-        assignedPatient="P003",
-        firmware="v2.5.3",
-    ),
-    DeviceInfo(
-        id="DEV006",
-        type="heart_rate",
-        name="CardioSense Pro",
-        status="error",
-        batteryLevel=12,
-        signalStrength=20,
-        lastSync="2026-04-29T10:00:00Z",
-        assignedPatient="P002",
-        firmware="v2.1.0",
-    ),
-    DeviceInfo(
-        id="DEV007",
-        type="spo2",
-        name="OxyMonitor X2",
-        status="connected",
-        batteryLevel=95,
-        signalStrength=96,
-        lastSync="2026-04-29T14:35:45Z",
-        assignedPatient=None,
-        firmware="v1.8.5",
-    ),
-    DeviceInfo(
-        id="DEV008",
-        type="temperature",
-        name="ThermoSync Plus",
-        status="connected",
-        batteryLevel=72,
-        signalStrength=85,
-        lastSync="2026-04-29T14:33:00Z",
-        assignedPatient="P001",
-        firmware="v3.0.2",
-    ),
-]
 
-# Map patients to their devices
-PATIENT_DEVICES = {
-    "P001": ["DEV001", "DEV002", "DEV008"],
-    "P002": ["DEV003", "DEV006"],
-    "P003": ["DEV004", "DEV005"],
-}
+@router.get("/devices", response_model=list[DeviceInfo], tags=["devices"])
+async def get_devices(session: DbSession) -> list[DeviceInfo]:
+    """Registered ``devices`` rows plus any ``device_id`` seen only in vitals."""
+    catalog = await repository.list_device_catalog(session)
+    seen = {str(r["device_id"]) for r in catalog}
+    extras = [did for did in await repository.list_device_ids_from_vitals(session) if did not in seen]
+    rows = list(catalog)
+    for did in extras:
+        rows.append({"device_id": did, "label": None, "hardware_model": None, "firmware_version": None})
+
+    out: list[DeviceInfo] = []
+    stale_after = timedelta(minutes=15)
+    now = datetime.now(tz=timezone.utc)
+
+    for r in rows:
+        did = str(r["device_id"])
+        last_seen = await repository.fetch_device_last_seen(session, did)
+        if last_seen and last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+
+        assigned_pk = await repository.fetch_assigned_patient_for_device(session, did)
+        recent_ok = False
+        if last_seen:
+            recent_ok = (now - last_seen) <= stale_after
+
+        out.append(
+            device_row_to_api(
+                device_id=did,
+                label=r.get("label"),
+                hardware_model=r.get("hardware_model"),
+                firmware_version=r.get("firmware_version"),
+                last_seen=last_seen,
+                assigned_patient_pk=assigned_pk,
+                recent_ok=recent_ok,
+            )
+        )
+    return out
 
 
-@router.get("/devices", response_model=List[DeviceInfo], tags=["devices"])
-def get_devices() -> List[DeviceInfo]:
-    """Get all devices in the system.
-
-    Returns list of all devices with their current status, battery level,
-    signal strength, and patient assignment.
-    """
-    return MOCK_DEVICES
-
-
-@router.get("/patients/{patient_id}/devices", response_model=List[DeviceInfo], tags=["devices"])
-def get_patient_devices(patient_id: str) -> List[DeviceInfo]:
-    """Get devices assigned to a specific patient.
-
-    Args:
-        patient_id: Patient ID (e.g. "P001")
-
-    Returns:
-        List of devices assigned to the patient
-
-    Raises:
-        HTTPException: 404 if patient has no devices
-    """
-    # Check if patient has devices
-    if patient_id not in PATIENT_DEVICES or not PATIENT_DEVICES[patient_id]:
+@router.get("/patients/{patient_id}/devices", response_model=list[DeviceInfo], tags=["devices"])
+async def get_patient_devices(patient_id: str, session: DbSession) -> list[DeviceInfo]:
+    """Devices currently assigned via ``patient_device_assignments`` (valid_to IS NULL)."""
+    pk = parse_patient_slug(patient_id)
+    ids = await repository.fetch_current_devices_for_patient(session, pk)
+    if not ids:
         raise HTTPException(
-            status_code=404, detail=f"No devices found for patient {patient_id}"
+            status_code=404,
+            detail=f"No devices registered for patient {patient_id}",
         )
 
-    # Get device IDs for this patient
-    device_ids = PATIENT_DEVICES[patient_id]
+    stale_after = timedelta(minutes=15)
+    now = datetime.now(tz=timezone.utc)
+    cats = await repository.list_device_catalog(session)
+    cat_map = {str(c["device_id"]): c for c in cats}
+    out: list[DeviceInfo] = []
 
-    # Find the actual device objects
-    patient_devices = [d for d in MOCK_DEVICES if d.id in device_ids]
+    for did in ids:
+        row_catalog = cat_map.get(did)
+        last_seen = await repository.fetch_device_last_seen(session, did)
+        if last_seen and last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+        recent_ok = False
+        if last_seen:
+            recent_ok = (now - last_seen) <= stale_after
 
-    return patient_devices
+        label = row_catalog.get("label") if row_catalog else None
+        hw = row_catalog.get("hardware_model") if row_catalog else None
+        fw = row_catalog.get("firmware_version") if row_catalog else None
+
+        out.append(
+            device_row_to_api(
+                device_id=did,
+                label=label,
+                hardware_model=hw,
+                firmware_version=fw,
+                last_seen=last_seen,
+                assigned_patient_pk=pk,
+                recent_ok=recent_ok,
+            )
+        )
+    return out

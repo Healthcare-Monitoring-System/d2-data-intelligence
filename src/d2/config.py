@@ -12,7 +12,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Self
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Resolve `.env` from repo root (`medical_d2/`), not the process cwd, so uvicorn
@@ -59,6 +61,20 @@ class Settings(BaseSettings):
     model_checkpoint_path: str = "./checkpoints/model.pt"
     model_version: str = "dev"
 
+    @model_validator(mode="after")
+    def ensure_asyncpg_driver_in_database_url(self) -> Self:
+        """SQLAlchemy AsyncEngine requires asyncpg. Supabase / dashboards often paste
+        bare `postgresql://…`, which SQLAlchemy maps to sync psycopg2 and breaks `/ready`.
+        """
+        raw = self.database_url.strip()
+        if raw.startswith(("postgresql+asyncpg://", "postgres+asyncpg://")):
+            return self
+        if raw.startswith("postgresql://"):
+            self.database_url = "postgresql+asyncpg://" + raw.removeprefix("postgresql://")
+        elif raw.startswith("postgres://"):
+            self.database_url = "postgresql+asyncpg://" + raw.removeprefix("postgres://")
+        return self
+
 
 @lru_cache
 def get_settings() -> Settings:
@@ -75,10 +91,8 @@ def database_hostname(url: str) -> str:
     """Hostname only — safe to log (no credentials). Used at API startup."""
     from urllib.parse import urlparse
 
-    normalized = (
-        url.replace("postgresql+asyncpg://", "postgresql://")
-        .replace("postgres://", "postgresql://")
-        .replace("postgresql++psycopg://", "postgresql://")  # lenient typo guard
+    normalized = url.replace("postgresql+asyncpg://", "postgresql://").replace(
+        "postgres://", "postgresql://"
     )
     parsed = urlparse(normalized)
     return parsed.hostname or "(missing-host)"

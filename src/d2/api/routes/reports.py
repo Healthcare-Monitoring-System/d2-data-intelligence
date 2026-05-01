@@ -1,118 +1,133 @@
-"""Report data endpoints."""
+"""Report data endpoints — aggregate from Postgres."""
 
-from datetime import datetime
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, HTTPException, Query
-from typing import Optional
 
-from d2.api.schemas import ReportData, VitalsReport, VitalStatistics, VitalDataPoint, ReportPeriod
-from d2.api.routes.patients import MOCK_PATIENTS
-from d2.api.routes.vitals_routes import MOCK_VITALS
-from d2.api.routes.alerts import MOCK_ALERTS
-from d2.api.routes.devices import MOCK_DEVICES, PATIENT_DEVICES
-
+from d2.api.converters import device_row_to_api, row_to_live_alert, vital_row_to_reading
+from d2.api.deps import DbSession
+from d2.api.id_utils import format_patient_slug, parse_patient_slug
+from d2.api.patient_service import enrich_patient_row
+from d2.api.schemas import (
+    ReportData,
+    ReportPeriod,
+    VitalDataPoint,
+    VitalStatistics,
+    VitalsReport,
+)
+from d2.db import repository
 
 router = APIRouter()
 
 
+def _calc_stats(vals: list[float], ts_list: list[int], fallback_ts: int) -> VitalStatistics:
+    if not vals:
+        return VitalStatistics(
+            avg=0.0,
+            min=0.0,
+            max=0.0,
+            data=[VitalDataPoint(timestamp=fallback_ts, value=0.0)],
+        )
+    pairs = sorted(zip(ts_list, vals), key=lambda x: x[0])
+    return VitalStatistics(
+        avg=sum(vals) / len(vals),
+        min=min(vals),
+        max=max(vals),
+        data=[VitalDataPoint(timestamp=t, value=float(v)) for t, v in pairs],
+    )
+
+
 @router.get("/patients/{patient_id}/report-data", response_model=ReportData, tags=["reports"])
-def get_report_data(
+async def get_report_data(
     patient_id: str,
+    session: DbSession,
     from_date: str = Query(..., alias="from", description="Start date (YYYY-MM-DD)"),
     to_date: str = Query(..., alias="to", description="End date (YYYY-MM-DD)"),
 ) -> ReportData:
-    """Get aggregated report data for a patient in a date range.
+    pk = parse_patient_slug(patient_id)
 
-    Returns patient info, vitals statistics, alerts, and devices for
-    the specified period. Useful for PDF report generation.
-
-    Args:
-        patient_id: Patient ID (e.g. "P001")
-        from_date: Start date (YYYY-MM-DD format)
-        to_date: End date (YYYY-MM-DD format)
-
-    Returns:
-        ReportData with aggregated statistics and alerts
-
-    Raises:
-        HTTPException: 404 if patient not found
-    """
-    # Find patient
-    patient = None
-    for p in MOCK_PATIENTS:
-        if p.id == patient_id:
-            patient = p
-            break
-
-    if patient is None:
+    prow = await repository.fetch_patient_by_id(session, pk)
+    if prow is None:
         raise HTTPException(status_code=404, detail=f"Patient {patient_id} not found")
+    patient = await enrich_patient_row(session, prow)
 
-    # Parse dates
     try:
-        from_ts = int(datetime.strptime(from_date, "%Y-%m-%d").timestamp() * 1000)
-        to_ts = int(datetime.strptime(to_date, "%Y-%m-%d").timestamp() * 1000)
-        # Add 24 hours to to_date to include the entire day
-        to_ts += 86400000
-    except ValueError:
+        from_mid = datetime.strptime(from_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        to_exclusive = datetime.strptime(to_date, "%Y-%m-%d").replace(
+            tzinfo=timezone.utc
+        ) + timedelta(days=1)
+    except ValueError as exc:
         raise HTTPException(
             status_code=400, detail="Dates must be in YYYY-MM-DD format"
-        )
+        ) from exc
 
-    # Filter vitals for patient and date range
-    patient_vitals = MOCK_VITALS.get(patient_id, [])
-    vitals_in_range = [
-        v for v in patient_vitals
-        if from_ts <= v.timestamp <= to_ts
-    ]
+    from_ts_ms = int(from_mid.timestamp() * 1000)
 
-    # Calculate statistics for each vital type
-    def calculate_stats(vitals, field_name: str) -> VitalStatistics:
-        """Calculate min/max/avg for a vital field."""
-        if not vitals:
-            return VitalStatistics(
-                avg=0.0, min=0.0, max=0.0,
-                data=[VitalDataPoint(timestamp=from_ts, value=0.0)]
-            )
+    vrows = await repository.fetch_vitals_for_patient_range(
+        session, pk, since=from_mid, until=to_exclusive, limit=50_000
+    )
+    slug = format_patient_slug(pk)
 
-        values = []
-        data_points = []
+    pulses: list[float] = []
+    spo2s: list[float] = []
+    temps: list[float] = []
+    tss: list[int] = []
+    for r in vrows:
+        vr = vital_row_to_reading(r, patient_slug=slug)
+        tss.append(vr.timestamp)
+        pulses.append(vr.pulseRate)
+        spo2s.append(vr.spo2)
+        temps.append(vr.temperature)
 
-        for vital in vitals:
-            value = getattr(vital, field_name)
-            values.append(value)
-            data_points.append(VitalDataPoint(
-                timestamp=vital.timestamp,
-                value=value
-            ))
-
-        return VitalStatistics(
-            avg=sum(values) / len(values) if values else 0.0,
-            min=min(values) if values else 0.0,
-            max=max(values) if values else 0.0,
-            data=data_points
-        )
-
-    # Build vitals report
     vitals_report = VitalsReport(
-        pulse_rate=calculate_stats(vitals_in_range, "pulseRate"),
-        spo2=calculate_stats(vitals_in_range, "spo2"),
-        temperature=calculate_stats(vitals_in_range, "temperature"),
+        pulse_rate=_calc_stats(pulses, tss, from_ts_ms),
+        spo2=_calc_stats(spo2s, tss, from_ts_ms),
+        temperature=_calc_stats(temps, tss, from_ts_ms),
     )
 
-    # Filter alerts for patient and date range
-    patient_alerts = [
-        a for a in MOCK_ALERTS
-        if a.patientId == patient_id and from_ts <= a.timestamp <= to_ts
-    ]
+    alert_rows = await repository.list_live_alerts(session, limit=2000)
+    patient_alerts: list = []
+    for ar in alert_rows:
+        d = dict(ar)
+        if d.get("patient_id") != pk:
+            continue
+        ts = d["ts"]
+        if isinstance(ts, datetime):
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            ams = int(ts.timestamp() * 1000)
+        else:
+            continue
+        if from_ts_ms <= ams < int(to_exclusive.timestamp() * 1000):
+            patient_alerts.append(row_to_live_alert(d))
 
-    # Get patient's devices
-    device_ids = PATIENT_DEVICES.get(patient_id, [])
-    patient_devices = [d for d in MOCK_DEVICES if d.id in device_ids]
+    device_ids = await repository.fetch_current_devices_for_patient(session, pk)
+    cats = await repository.list_device_catalog(session)
+    cat_map = {str(c["device_id"]): c for c in cats}
+    now = datetime.now(tz=timezone.utc)
+    stale_after = timedelta(minutes=15)
+    patient_devices = []
+    for did in device_ids:
+        cr = cat_map.get(did)
+        last_seen = await repository.fetch_device_last_seen(session, did)
+        if last_seen and last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+        recent_ok = bool(last_seen and (now - last_seen) <= stale_after)
+        patient_devices.append(
+            device_row_to_api(
+                device_id=did,
+                label=cr.get("label") if cr else None,
+                hardware_model=cr.get("hardware_model") if cr else None,
+                firmware_version=cr.get("firmware_version") if cr else None,
+                last_seen=last_seen,
+                assigned_patient_pk=pk,
+                recent_ok=recent_ok,
+            )
+        )
 
-    # Build report period
-    period = ReportPeriod(
-        from_date=from_date,
-        to_date=to_date,
-    )
+    period = ReportPeriod.model_validate({"from": from_date, "to": to_date})
 
     return ReportData(
         patient=patient,
