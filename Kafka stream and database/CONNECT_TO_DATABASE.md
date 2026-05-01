@@ -8,15 +8,18 @@ You're the team member training/running the ML model. Your job is to:
 
 You'll connect to the database directly with SQL. No HTTP API required.
 
+D2 persists to **PostgreSQL**. The team's default deployment uses **Supabase** (hosted Postgres): same protocols as any Postgres client.
+
 ---
 
-## Step 1 — Get the database password
+## Step 1 — Get connection details
 
-The DB password is held by the person who set up the DigitalOcean Postgres
-(the D2 database owner). Ask them on a private channel — **don't put it in
-GitHub, Discord, or any shared chat**.
+**Supabase (typical)**
 
-You'll need it for Step 3.
+1. Open **Supabase → Project Settings → Database**.
+2. Copy the **connection string / URI**, or note **host**, **port**, **database** (`postgres` by default), **user**, and **password**.
+3. For server-style clients, prefer the **connection pooler** host (often `<region>.pooler.supabase.com`) if you hit DNS or IPv4 issues on **direct** `db.<project-ref>.supabase.co` (**IPv6-only** in some regions).
+4. Passwords belong in secrets — **don't** paste them into GitHub, Discord, or public chat.
 
 ---
 
@@ -28,39 +31,35 @@ In your project's terminal (or virtual environment), install:
 pip install sqlalchemy psycopg2-binary
 ```
 
-That's it — `sqlalchemy` is the database client, `psycopg2-binary` is the
-PostgreSQL driver. No other dependencies needed.
+That's it — `sqlalchemy` is the database client, `psycopg2-binary` is the PostgreSQL driver. No other dependencies needed.
 
 ---
 
 ## Step 3 — Build your connection URL
 
-Start with this template and **paste your password where it says `<PASSWORD>`**:
+Use the URI from Supabase (**session pooler** is a good default for interactive clients) and enforce TLS:
 
 ```
-postgresql://doadmin:<PASSWORD>@d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com:25060/defaultdb?sslmode=require
+postgresql://postgres.<YOUR_PROJECT_REF>:<PASSWORD>@aws-0-<REGION>.pooler.supabase.com:5432/postgres?sslmode=require
 ```
 
-Breakdown of each piece:
+Important details:
 
-| Part | Value | What it is |
-|---|---|---|
-| Protocol | `postgresql://` | We're talking to a PostgreSQL DB |
-| User | `doadmin` | Admin user — you'll have read access |
-| Password | `<PASSWORD>` | What you got in Step 1 |
-| Host | `d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com` | DigitalOcean Managed Postgres |
-| Port | `25060` | Custom port (not the default 5432) |
-| Database | `defaultdb` | The DB name on that server |
-| `?sslmode=require` | required | DigitalOcean rejects connections without TLS |
+| Topic | Notes |
+|--------|--------|
+| **`@` in passwords** | In a URL you must encode each `@` as `%40`, or rotate to a password without `@`. |
+| **User for pooler** | Often **`postgres.<project-ref>`** (see Supabase docs for your connection mode). |
+| **TLS** | Use **`?sslmode=require`** (or equivalent for your driver). Managed hosts reject non-SSL connects. |
 
 **Best practice — keep the password in an environment variable, not your code:**
 
 ```bash
-# In your terminal, before running Python:
-export DATABASE_URL="postgresql://doadmin:THE_REAL_PASSWORD@d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com:25060/defaultdb?sslmode=require"
+export DATABASE_URL="postgresql://postgres.<REF>:PASSWORD@YOUR_POOLER_HOST:5432/postgres?sslmode=require"
 ```
 
 (On Windows PowerShell use `$env:DATABASE_URL = "..."`.)
+
+The D2 **API and worker** use **`asyncpg`** via SQLAlchemy; they read **`DATABASE_URL`** from the **repo-root** `.env` and set **`PG_SSL_REQUIRED=true`** for Supabase. For **psycopg2** scripts, keep **`sslmode=require`** in the URL as above.
 
 ---
 
@@ -86,17 +85,13 @@ Run it:
 python test_connection.py
 ```
 
-You should see something like `rows in vitals_readings: 1304`. If you do,
-your connection works.
-
-If you don't, see [Troubleshooting](#troubleshooting) at the bottom.
+You should see a row count (possibly `0` if the worker has not written yet). If you don't, see [Troubleshooting](#troubleshooting) at the bottom.
 
 ---
 
 ## Step 5 — Understand the data
 
-There's one table you care about: **`vitals_readings`**. One row per second per
-device. Here's every column:
+The main hot table for streaming is **`vitals_readings`**. One row per message per device (rate depends on D1). Core columns:
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -113,8 +108,10 @@ device. Here's every column:
 | `spo2_status` | `TEXT` | Same |
 | `temp_status` | `TEXT` | Same |
 | `overall_status` | `TEXT` | Worst of the three |
-| `risk_score` | `REAL` | **Currently `null`** — D2 isn't computing this; if you want to fill it in your output that's fine, just send to D3 |
-| `model_version` | `TEXT` | The version label of whatever scored the row |
+| `risk_score` | `REAL` | Model / threshold output when present |
+| `model_version` | `TEXT` | Version label of whatever scored the row |
+
+The full schema also includes **`patients`**, **`devices`**, **`alerts`**, etc. — see `src/d2/db/migrations/0001_init.sql`.
 
 > ⚠️ **Two important rules from D1's hardware spec** — your model needs to handle these:
 >
@@ -237,19 +234,19 @@ def send_to_d3(reading: dict, score: float) -> None:
 
 | Error you see | What's wrong | Fix |
 |---|---|---|
-| `psycopg2.OperationalError: SSL connection is required` | URL is missing the SSL flag | Add `?sslmode=require` at the end of your `DATABASE_URL` |
-| `psycopg2.OperationalError: FATAL: password authentication failed` | Wrong password, or it was rotated | Ask the DB owner for the current password and re-export `DATABASE_URL` |
-| `psycopg2.OperationalError: could not translate host name` | Typo in the host | Check the host string exactly: `d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com` |
-| `psycopg2.OperationalError: timeout expired` | Firewall / network issue | DigitalOcean has the DB open to all IPs. If you still time out, try a different network or ask the DB owner whether trusted-sources got restricted |
-| `KeyError: 'DATABASE_URL'` | You forgot to `export DATABASE_URL=...` before running | Set the env var, then re-run |
-| Query returns 0 rows | The `WHERE` filter is too tight, or D1's producer is paused | Try removing the `contact_ok` and time filters; if still 0, ask the DB owner if the worker is running |
-| `ModuleNotFoundError: No module named 'psycopg2'` | Driver not installed | `pip install psycopg2-binary` |
+| `SSL connection is required` | URL missing TLS | Add **`?sslmode=require`** (psycopg2) |
+| `FATAL: password authentication failed` | Wrong password/user for pool mode | Reset DB password in Supabase; paste URI exactly; URL-encode `@` in password |
+| `could not translate host name` / `getaddrinfo failed` | DNS / IPv6 | Use **pooler** hostname from Supabase; check VPN/network |
+| `timeout expired` | Firewall / network | Supabase allows cloud access; try different network |
+| `KeyError: 'DATABASE_URL'` | Env not set | `export DATABASE_URL=...` then re-run |
+| Query returns 0 rows | Filters too tight, or worker idle | Loosen `WHERE`; confirm **`python -m d2.streaming.worker`** is running and D1 is producing |
+| `No module named 'psycopg2'` | Driver not installed | `pip install psycopg2-binary` |
 
 ---
 
 ## Quick reference
 
-- **Connection URL template:** `postgresql://doadmin:<PASSWORD>@d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com:25060/defaultdb?sslmode=require`
-- **Table you read:** `vitals_readings`
-- **Always filter junk with:** `WHERE contact_ok = true`
+- **Connection:** copy **URI** from Supabase (pooler recommended); use **`sslmode=require`** for sync clients; D2 app uses **`.env`** + **`PG_SSL_REQUIRED=true`**.
+- **Table you read first:** `vitals_readings`
+- **Filter junk with:** `WHERE contact_ok = true`
 - **Don't write back to D2.** Send your output to D3 over HTTP.

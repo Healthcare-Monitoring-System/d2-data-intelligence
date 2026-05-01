@@ -11,9 +11,12 @@ that data is flowing, watch it live, stop cleanly**.
 Open a terminal in the **repo root** (the folder with `pyproject.toml`):
 
 ```bash
-cd "E:/Sem 4/3. Software Engineering/d2-data-intelligence"
+cd /path/to/medical_d2
+set PYTHONPATH=src
 python -m d2.streaming.worker
 ```
+
+(PowerShell: `$env:PYTHONPATH = "src"` before `python -m d2.streaming.worker`.)
 
 Wait ~10 seconds. You should see, in order:
 
@@ -27,8 +30,9 @@ INFO __main__ worker started; waiting for messages on pulse-data
 After that the worker sits silently. Each message D1 produces becomes a new row in
 `vitals_readings` (and possibly `alerts`).
 
-> Always `cd` to the repo root first. The worker reads `.env` from the current
-> working directory — start it from anywhere else and it won't find your DB password.
+> Run from the **repo root** when you can. **Settings load `.env` from the repo root**
+> (see `src/d2/config.py`), not from the shell’s current directory — but keeping
+> **`cd` to the repo root** avoids confusion with relative paths (e.g. Kafka certs).
 
 ---
 
@@ -73,7 +77,7 @@ is up. If the list is empty, it's not running — go back to the start section.
 
 ### Check 2 — row count is climbing
 
-Run this twice, ~10 seconds apart, in any terminal in the repo root:
+Run this twice, ~10 seconds apart, from **repo root** with **`PYTHONPATH=src`** (same as the worker):
 
 ```bash
 python -c "
@@ -94,6 +98,8 @@ If the second number is bigger, data is flowing. ~1 row per second is normal whe
 D1 is producing actively; less if D1 is idle.
 
 ### Check 3 — newest reading is recent
+
+(Again **`PYTHONPATH=src`** from repo root.)
 
 ```bash
 python -c "
@@ -165,15 +171,18 @@ When D1 puts the sensor on someone's finger you'll see real values like
 | Worker connects but no rows are landing | D1's producer is paused. Check Aiven console (or ask D1). Worker will pick up automatically when D1 resumes. |
 | `Event loop is closed` errors mid-run | `pip install greenlet` (already in `requirements.txt` — re-run `pip install -r requirements.txt`). |
 | DB shows old data only | DBeaver caches the page — click **Refresh** / `F5`, or re-run your `SELECT`. |
-| `/ready` returns 503 | DB password rotated or `.env` got overwritten. Re-check `DATABASE_URL` in `.env`. |
+| `/ready` returns 503 | **`DATABASE_URL`** wrong, TLS off, DNS (try **Supabase pooler**), or password with unescaped **`@`** in the URI. Fix **repo-root** `.env` and restart the API. |
 
 ---
 
 ## Cheat-sheet (one-liners)
 
 ```bash
-# start worker
-cd "E:/Sem 4/3. Software Engineering/d2-data-intelligence" && python -m d2.streaming.worker
+# start worker — repo root, PYTHONPATH=src (needed for package imports)
+cd /path/to/medical_d2
+# Windows cmd:  set PYTHONPATH=src
+# Bash/macOS:   export PYTHONPATH=src
+python -m d2.streaming.worker
 
 # stop worker  → Ctrl+C in its terminal
 

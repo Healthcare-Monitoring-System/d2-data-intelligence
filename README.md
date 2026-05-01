@@ -27,12 +27,20 @@ python -m venv .venv
 pip install -r requirements.txt
 pip install -e ".[dev]"
 copy .env.example .env
+```
+
+Edit **repo-root** `.env`: set **`DATABASE_URL`** for your Postgres host (**Supabase** pooler URI + **`PG_SSL_REQUIRED=true`** are typical). URL-encode special characters in passwords inside the URI.
+
+```powershell
 $env:PYTHONPATH = "src"
 uvicorn d2.api.app:app --reload --host 0.0.0.0 --port 8000
 ```
 
 - Open `http://127.0.0.1:8000/docs` for OpenAPI.
 - `GET /health` should return `{"status":"ok",...}`.
+- `GET /ready` confirms the API can reach the database (`503` → fix `DATABASE_URL` / TLS / network).
+
+Streaming stack (Kafka worker, certs): see **`Kafka stream and database/HOW_TO_RUN.md`**.
 
 ## Tests
 

@@ -1,10 +1,10 @@
 # DBeaver setup — view the database with a click-and-browse GUI
 
 This is for anyone on the team who wants to see the data in D2's Postgres database
-without writing SQL or Python. Follow each step in order.
+(**Supabase** or any Postgres host) without writing SQL or Python. Follow each step in order.
 
-> **Password**:
-> _<owner: paste the current `doadmin` password here, or leave blank and share it over a private channel>_
+> **Credentials**  
+> Use the **database password** from **Supabase → Project Settings → Database** (reset there if unsure). Prefer sharing secrets over a private channel, never in public repos.
 
 ---
 
@@ -34,30 +34,32 @@ without writing SQL or Python. Follow each step in order.
 
 ---
 
-## Step 3 — Fill in the Main tab
+## Step 3 — Fill in the Main tab (Supabase)
 
-Use these exact values:
+Copy values from **Supabase → Connect → Database → Connection string** (or Connection pooling URI and split into fields). Typical pooler/session settings:
 
 | Field | Value |
 |---|---|
-| Connect by | **Host** (already selected) |
-| Host | `d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com` |
-| Port | `25060` |
-| Database | `defaultdb` |
-| Username | `doadmin` |
-| Password | _<see password section at the top of this file>_ |
+| Connect by | **Host** |
+| Host | Your **pooler** host, e.g. `aws-0-<REGION>.pooler.supabase.com` (see dashboard) |
+| Port | **`5432`** (session pooler) or **`6543`** if you use transaction pooler — match the URI Supabase gives you |
+| Database | **`postgres`** (unless your project uses another DB name) |
+| Username | Often **`postgres.<project-ref>`** for the pooler; use exactly what Supabase prints |
+| Password | Database password from project settings |
 | Save password | ✅ checked |
+
+Direct host `db.<project-ref>.supabase.co` is **IPv6-only** in many regions; the **pooler** usually behaves better from IPv4‑only networks.
 
 ---
 
-## Step 4 — Enable SSL (this connection will fail without it)
+## Step 4 — Enable SSL
+
+Managed Postgres (**Supabase**) requires TLS.
 
 1. At the top of the dialog, click the **`+ SSH, SSL, ...`** dropdown → choose **SSL**.
-2. A new **SSL** tab appears. Switch to it.
+2. Switch to the **SSL** tab.
 3. Set **SSL mode** to **`require`** from the dropdown.
-4. Leave **CA Certificate**, **Client Certificate**, **Client Private Key**, and
-   **SSL Factory** all blank. (DigitalOcean uses a publicly trusted CA chain — no
-   manual cert needed.)
+4. You can leave CA / client cert fields blank unless your org mandates them (Supabase uses a public PKI chain for server verification).
 
 ---
 
@@ -65,8 +67,8 @@ Use these exact values:
 
 1. Click **Test Connection ...** at the bottom-left of the dialog.
 2. You should see a green **"Connected (XXX ms)"** popup. Click OK.
-   - If you get an SSL error, double-check Step 4.
-   - If you get an authentication error, double-check the password.
+   - If you get authentication errors, re-copy user/password from Supabase (**no stray `@`** in password field — paste carefully).
+   - If SSL fails, confirm **SSL mode = require**.
 3. Click **Finish** to save the connection.
 
 ---
@@ -74,20 +76,20 @@ Use these exact values:
 ## Step 6 — Browse the data
 
 1. The new connection appears in the **Database Navigator** panel on the left.
-2. Expand: **defaultdb → Schemas → public → Tables**.
-3. You'll see two tables:
-   - **`vitals_readings`** — one row per second per device (raw + scored vitals).
-   - **`alerts`** — subset of readings that tripped a warning/critical threshold.
+2. Expand: **postgres → Schemas → public → Tables**.
+3. Important tables include:
+   - **`vitals_readings`** — ingested + scored vitals (main stream output).
+   - **`alerts`** — alert rows from the scoring path.
+   - **`patients`**, **`devices`**, **`patient_device_assignments`** — domain data for REST `/api` routes.
 4. **Right-click any table → View Data → All Rows** to open it in a spreadsheet view.
-   You can sort columns by clicking headers, filter, edit cells (don't), and export
-   to CSV from the right-click menu.
+   You can sort columns by clicking headers, filter, and export to CSV from the right-click menu.
 
 ---
 
 ## Step 7 — Run a custom SQL query (optional)
 
 1. Top toolbar: **SQL Editor → New SQL Editor** (or `Ctrl+Alt+Enter`).
-2. Make sure the dropdown at the top of the editor says **defaultdb**.
+2. Make sure the editor is bound to **`postgres`** (or your DB name).
 3. Paste a query, e.g.:
 
    ```sql
@@ -109,17 +111,11 @@ Use these exact values:
 
 ## Common questions
 
-**Can I edit the data?**
-Technically yes (you have admin creds), but **don't** — the worker is constantly
-inserting rows and any rogue change will confuse downstream services. Treat this as
-read-only.
+**Can I edit the data?**  
+Technically yes if your role allows it, but **avoid manual edits** on hot paths — the worker inserts constantly; use seed scripts or the app for controlled changes.
 
-**The connection times out.**
-Either:
-- Your home internet is slow / VPN is interfering — try again on a different network.
-- DigitalOcean has firewall rules blocking your IP. Ask the DB owner to add `0.0.0.0/0`
-  under **Cluster → Settings → Trusted Sources** (already enabled in this project).
+**The connection times out.**  
+Try the **pooler** host, another network, or disable VPN. Confirm the password was not rotated.
 
-**I get "FATAL: password authentication failed".**
-The DB owner has rotated the `doadmin` password. Ask them for the new one and update
-DBeaver: right-click the connection → **Edit Connection** → paste the new password.
+**I get "FATAL: password authentication failed".**  
+Reset the database password in Supabase and update DBeaver: right-click the connection → **Edit Connection** → paste the new password.

@@ -15,8 +15,8 @@ If you only want to **read** the database (not run anything), see
 D1 Aiven Kafka (topic: pulse-data)
         │
         ▼
-  Worker process  (terminal 1)  ──▶  DigitalOcean Postgres
-                                     (vitals_readings, alerts)
+  Worker process  (terminal 1)  ──▶  PostgreSQL (Supabase or other host)
+                                     (vitals_readings, alerts, …)
                                             │
                                             ▼
   FastAPI server  (terminal 2)  ──▶  http://localhost:8000/docs
@@ -32,11 +32,8 @@ network access.
 - **Python 3.10 or newer** — check with `python --version`. (We tested on 3.13.)
 - **Git** to clone the repo.
 - A **terminal**: PowerShell, Git Bash, macOS Terminal, or Linux shell.
-- The **Aiven Kafka SSL certs** (`ca.pem`, `service.cert`, `service.key`). These come
-  from the D1 device team. They are NOT in the git repo (gitignored). You need them
-  in `infra/certs/` before the worker can connect.
-- The **DigitalOcean Postgres password** (the `doadmin` user). Ask whoever set up
-  the database.
+- The **Aiven Kafka SSL certs** (`ca.pem`, `service.cert`, `service.key`). They are **not** committed (gitignored). Copy them into **`infra/certs/`** before the worker can connect (see repo **`Kafka stream and database/D2_Group_Consumer/remote_access/certs/`** as a reference source).
+- A **Postgres** database. The team uses **Supabase** (managed Postgres): get **host, port, user, password, database** from **Project Settings → Database** (prefer the **pooler** URI if direct `db.*.supabase.co` fails on your network).
 
 ---
 
@@ -44,8 +41,7 @@ network access.
 
 ```bash
 git clone <repo-url>
-cd d2-data-intelligence
-git checkout Kafka-Stream-and-Database
+cd medical_d2
 ```
 
 ---
@@ -71,13 +67,13 @@ The `-e ".[dev]"` step installs this package in editable mode and adds dev tools
 
 ## 3. Drop the Aiven Kafka certs into `infra/certs/`
 
-Get these three files from D1 (or whoever has them):
+Get these three files (from D1 or from `D2_Group_Consumer/remote_access/certs/` in this repo as a template):
 
 - `ca.pem`
 - `service.cert`
 - `service.key`
 
-Place them in the repo at:
+Place them at:
 
 ```
 infra/certs/ca.pem
@@ -85,7 +81,7 @@ infra/certs/service.cert
 infra/certs/service.key
 ```
 
-`infra/certs/` is gitignored, so the files stay local. Never commit private keys.
+`infra/certs/` is gitignored. Never commit private keys.
 
 ---
 
@@ -97,54 +93,56 @@ Copy the template:
 cp .env.example .env
 ```
 
-Then open `.env` in any text editor and fill in **the database URL only**. Everything
-else can stay at the defaults (which already point at D1's Aiven Kafka cluster).
+Edit **repo-root** `.env` (the app loads it from the repo root, not from your shell cwd):
+
+- **`DATABASE_URL`** — Supabase **URI** (pooler recommended). You may use `postgresql://…`; the app rewrites to **`postgresql+asyncpg://…`** for the API/worker.
+- **`PG_SSL_REQUIRED=true`** — required for Supabase / managed TLS.
+- Special characters in the password (`@`, `#`, …) must be **URL-encoded** inside the URI.
+
+Example shape (fill in your real host, user, password):
 
 ```
-DATABASE_URL=postgresql+asyncpg://doadmin:<PASSWORD>@d2-vitals-db-do-user-36533485-0.m.db.ondigitalocean.com:25060/defaultdb
+DATABASE_URL=postgresql://postgres.<PROJECT_REF>:<PASSWORD>@<POOLER_HOST>:5432/postgres
 PG_SSL_REQUIRED=true
 ```
 
-Replace `<PASSWORD>` with the real password you got from the DB owner. Note the
-prefix is `postgresql+asyncpg://` (not just `postgresql://`) — that tells SQLAlchemy
-to use the async driver.
+Kafka defaults in `.env.example` point at the shared D1 Aiven cluster; adjust if you use another broker.
 
-`.env` is gitignored, so the password stays on your machine.
+`.env` is gitignored.
 
 ---
 
 ## 5. Apply the database schema
 
-This creates the two tables (`vitals_readings`, `alerts`) and their indexes. It's
-idempotent — running it twice is harmless.
+Creates all tables from **`src/d2/db/migrations/0001_init.sql`** (idempotent `CREATE IF NOT EXISTS`).
 
 ```bash
+set PYTHONPATH=src
 python -m d2.db.migrations.run
 ```
 
-Expected output:
-```
-INFO connecting to postgresql://doadmin:***@d2-vitals-db-...
-INFO applying 0001_init.sql
-INFO migrations applied: 1
-```
+(PowerShell: `$env:PYTHONPATH = "src"`.)
+
+Expected output includes **applying `0001_init.sql`** and **migrations applied**.
+
+You can also paste the same SQL into **Supabase → SQL Editor** if you prefer.
 
 ---
 
 ## 6. Start the REST API
 
-In **terminal 1**:
+In **terminal 1**, from **repo root**:
 
 ```bash
-python -m uvicorn d2.api.app:app --port 8000
+set PYTHONPATH=src
+python -m uvicorn d2.api.app:app --host 0.0.0.0 --port 8000
 ```
 
-Verify it works by opening these URLs in your browser:
+Verify:
 
-- http://localhost:8000/docs — interactive Swagger UI
-- http://localhost:8000/health — should return `{"status":"ok",...}`
-- http://localhost:8000/ready — should return `{"status":"ok",...}` (if it returns
-  `db_unreachable`, your `.env` `DATABASE_URL` is wrong)
+- http://localhost:8000/docs — Swagger
+- http://localhost:8000/health — liveness
+- http://localhost:8000/ready — **200** when DB is reachable; **503** + `db_unreachable` if `DATABASE_URL` / network / TLS is wrong
 
 Leave this terminal running.
 
@@ -152,66 +150,51 @@ Leave this terminal running.
 
 ## 7. Start the Kafka worker
 
-In **terminal 2** (open a new one):
+In **terminal 2** (repo root, **`PYTHONPATH=src`**):
 
 ```bash
 python -m d2.streaming.worker
 ```
 
-Expected output (takes ~10 seconds to fully connect):
+Expected output (after SSL handshake):
+
 ```
 INFO d2.streaming.kafka_io creating Kafka consumer ...
 INFO kafka.coordinator Successfully joined group d2-scoring-workers
-INFO kafka.consumer.fetcher Resetting offset for partition ... to offset NNNNN
-INFO __main__ worker started; waiting for messages on pulse-data
+...
 ```
 
-Now whenever D1 produces a vital reading, the worker:
-1. Pulls it from Kafka.
-2. Normalizes the field names.
-3. Computes thresholds (heart-rate / SpO2 / temperature status).
-4. Inserts a row in `vitals_readings`.
-5. If the status is `critical` or there's a fall, inserts a row in `alerts`.
+Whenever D1 produces a vital reading, the worker normalizes, scores, **inserts** into **`vitals_readings`**, and may insert **`alerts`**.
 
-Leave this terminal running too. To stop, press `Ctrl+C` — it'll finish the current
-message and exit cleanly.
+**Only one** process should use the same **`KAFKA_CONSUMER_GROUP`** at a time, or commits can fail after a rebalance.
+
+Leave this terminal running. Stop with **`Ctrl+C`**.
 
 ---
 
 ## 8. Verify data is flowing
 
-After ~30 seconds with both terminals running, hit the API:
+With the worker running and D1 producing:
 
 ```bash
-# How many devices have we seen?
-curl http://localhost:8000/v1/devices
-
-# What's the latest reading from device_1?
-curl http://localhost:8000/v1/devices/device_1/latest
-
-# Last 5 minutes of history
-curl 'http://localhost:8000/v1/devices/device_1/history?minutes=5'
-
-# Dashboard counts (how many devices in each status bucket)
-curl 'http://localhost:8000/v1/dashboard/summary?minutes=15'
-
-# Recent alerts
-curl http://localhost:8000/v1/alerts
+curl http://127.0.0.1:8000/api/patients
+curl http://127.0.0.1:8000/api/devices
 ```
 
-If all of these return JSON with non-empty data, the full pipeline is working.
+Legacy v1 examples (if enabled):
 
-You can also browse the tables directly with DBeaver — see
-[`DBEAVER_SETUP.md`](DBEAVER_SETUP.md).
+```bash
+curl http://127.0.0.1:8000/v1/devices
+curl http://127.0.0.1:8000/v1/devices/device_1/latest
+```
+
+Browse tables in DBeaver — [`DBEAVER_SETUP.md`](DBEAVER_SETUP.md).
 
 ---
 
 ## 9. Stop everything
 
-In each terminal, press `Ctrl+C`. The worker waits for the current message to finish
-(usually <1 second) before exiting. The API stops immediately. Neither leaves
-anything dangling — your DigitalOcean Postgres and Aiven Kafka are managed
-externally and stay up.
+**Ctrl+C** in each terminal. Managed **Supabase** and **Aiven** keep running in the cloud.
 
 ---
 
@@ -219,30 +202,21 @@ externally and stay up.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `python -m d2.streaming.worker` crashes with `NoBrokersAvailable` | Cert files missing or wrong path | Confirm `infra/certs/{ca.pem, service.cert, service.key}` exist; check `.env` paths match |
-| `ssl.SSLCertVerificationError` | One of the cert files is corrupted or expired | Re-fetch fresh certs from D1 |
-| API returns `503 db_unreachable` on `/ready` | `DATABASE_URL` wrong, password rotated, or IP not in trusted sources | Re-check `.env`, ask DB owner for current password |
-| Worker logs `Successfully joined group` but DB stays empty | D1's producer is paused — no new messages on `pulse-data` | Ask D1 to resume; or test with offset replay (see worker source for the seek pattern) |
-| `Event loop is closed` errors after a message | You're on Python 3.13 without `greenlet` installed | Re-run step 2 (`pip install -r requirements.txt` includes greenlet) |
-| Tests fail | Stale bytecode | Run `find . -name __pycache__ -type d -exec rm -rf {} +` then `python -m pytest tests/unit -q` |
+| Worker: `FileNotFoundError` on SSL / `ca.pem` | Missing **`infra/certs/`** files | Copy the three PEM files; paths in `.env` resolve from **repo root** |
+| `NoBrokersAvailable` | Certs or broker address wrong | Confirm **`KAFKA_SSL_*`** and bootstrap server |
+| API `/ready` **503** | Bad `DATABASE_URL`, DNS, or TLS | Use pooler URI; **`PG_SSL_REQUIRED=true`**; URL-encode **`@`** in passwords |
+| `CommitFailedError` on worker | Duplicate consumer same **group id** | Stop extra workers; or use a unique **`KAFKA_CONSUMER_GROUP`** for local tests |
+| `Event loop is closed` (Python 3.13) | Missing **greenlet** | `pip install -r requirements.txt` |
 
 ---
 
 ## Quick command cheat-sheet
 
 ```bash
-# install deps
 python -m pip install -r requirements.txt && python -m pip install -e ".[dev]"
-
-# apply schema
+set PYTHONPATH=src
 python -m d2.db.migrations.run
-
-# run API (terminal 1)
-python -m uvicorn d2.api.app:app --port 8000
-
-# run worker (terminal 2)
+python -m uvicorn d2.api.app:app --host 0.0.0.0 --port 8000
 python -m d2.streaming.worker
-
-# run tests
-python -m pytest tests/unit -q
+python -m pytest -q
 ```

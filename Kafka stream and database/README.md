@@ -62,38 +62,31 @@ Per `D1_Outputs/Output_instructions.txt`:
 ## Code locations (where everything actually lives)
 
 ### Kafka streaming worker
-- `src/d2/streaming/kafka_io.py` — SSL-aware consumer + producer factories. Mirrors the SSL
-  pattern from `D2_Group_Consumer/remote_access/consumer_cloud.py`.
+- `src/d2/streaming/kafka_io.py` — SSL-aware consumer + producer factories; **Kafka TLS paths resolve from repo root** (see `.env`).
 - `src/d2/streaming/worker.py` — main loop: consume → normalize → features → score → DB → produce.
 - `src/d2/observability/metrics.py` — Prometheus counters/histograms used by the worker.
 
 ### Postgres + REST API
-- `src/d2/db/connection.py` — async SQLAlchemy engine + sessionmaker (asyncpg, TLS).
-- `src/d2/db/repository.py` — insert/get/history/dashboard/list_alerts (SQLAlchemy Core).
-- `src/d2/db/migrations/0001_init.sql` — initial schema (`vitals_readings`, `alerts`).
+- `src/d2/db/connection.py` — async SQLAlchemy engine + sessionmaker (asyncpg, optional TLS via `PG_SSL_REQUIRED`).
+- `src/d2/db/repository.py` — inserts/queries for vitals, alerts, patients, devices, etc.
+- `src/d2/db/migrations/0001_init.sql` — full initial schema (domain tables + `vitals_readings` + `alerts` + …).
 - `src/d2/db/migrations/run.py` — minimal SQL migration runner (`python -m d2.db.migrations.run`).
 - `src/d2/api/app.py` — FastAPI factory.
-- `src/d2/api/routes/health.py` — `/health` (liveness) and `/ready` (DB ping).
-- `src/d2/api/routes/vitals.py` — `/v1/devices/{id}/latest`, `/history`, `/v1/dashboard/summary`, `/v1/alerts`.
-- `src/d2/api/schemas.py` — Pydantic DTOs (kept in sync with `docs/INTEGRATION_D3.md`).
-- `src/d2/api/deps.py` — `get_db` async session, stub `get_current_user` (real JWT validation lands when Keycloak is wired).
+- `src/d2/api/routes/` — health, vitals, patients, devices, alerts, reports, etc.
 
 ### Shared / config
-- `src/d2/config.py` — env-driven `Settings` (DB, Kafka, ML).
+- `src/d2/config.py` — env-driven `Settings` (DB, Kafka, ML); **`.env` loaded from repo root**; normalizes `postgresql://` → asyncpg for the API.
 - `.env.example` — every env var with safe defaults; copy to `.env` for local dev.
 - `infra/certs/` — Aiven Kafka mTLS certs (gitignored).
-- `tests/unit/test_vitals_routes.py` — route tests with monkey-patched repository.
 
 ### Doc kept in sync with code
-- `docs/INTEGRATION_D3.md` — the live REST contract D3 reads. Every schema change in
-  `src/d2/api/schemas.py` must update this file in the same PR.
+- `docs/INTEGRATION_D3.md` — the live REST contract D3 reads.
 
 ---
 
 ## Run it locally
 
-Prerequisites: Python 3.10+, a Postgres URL (DigitalOcean Managed PG works), and
-access to the Aiven Kafka cluster (certs already in `infra/certs/`).
+Prerequisites: Python 3.10+, a **Postgres** URL (**Supabase** works well: pooler + `PG_SSL_REQUIRED=true`), and access to the Aiven Kafka cluster (certs in **`infra/certs/`**).
 
 ```bash
 # 1. Install deps
@@ -102,16 +95,17 @@ python -m pip install -e ".[dev]"
 
 # 2. Configure
 cp .env.example .env
-# edit .env — set DATABASE_URL to your Postgres, leave Kafka defaults if using D1's cluster
+# edit repo-root .env — DATABASE_URL, PG_SSL_REQUIRED, Kafka SSL paths
 
 # 3. Apply schema (idempotent)
+set PYTHONPATH=src
 python -m d2.db.migrations.run
 
 # 4. Start the API
-python -m uvicorn d2.api.app:app --port 8000
+python -m uvicorn d2.api.app:app --host 0.0.0.0 --port 8000
 # open http://localhost:8000/docs
 
-# 5. Start the worker (separate terminal)
+# 5. Start the worker (separate terminal, same PYTHONPATH)
 python -m d2.streaming.worker
 ```
 
@@ -128,6 +122,5 @@ publish is skipped.
 ## Other docs in this folder
 
 - `HOW_TO_RUN.md` — full step-by-step to bring the API + worker + DB up from scratch.
-- `CONNECT_TO_DATABASE.md` — for the model-training member: how to read vitals from
-  this DB and push results onward to D3.
+- `CONNECT_TO_DATABASE.md` — read vitals from Postgres (Supabase) for ML / analytics.
 - `DBEAVER_SETUP.md` — point-and-click DB browser setup for anyone on the team.
