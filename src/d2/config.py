@@ -96,3 +96,13 @@ def database_hostname(url: str) -> str:
     )
     parsed = urlparse(normalized)
     return parsed.hostname or "(missing-host)"
+
+
+def resolve_repo_relative_path(path: str | None) -> str | None:
+    """Resolve a path relative to repo root (where ``.env`` lives), not ``os.getcwd()``."""
+    if path is None or not str(path).strip():
+        return None
+    p = Path(str(path).strip()).expanduser()
+    if p.is_absolute():
+        return str(p.resolve())
+    return str((_REPO_ROOT / p).resolve())
