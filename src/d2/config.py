@@ -11,15 +11,27 @@ Members: extend Settings with fields your service needs; keep defaults safe for 
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
+from typing import Self
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Resolve `.env` from repo root (`medical_d2/`), not the process cwd, so uvicorn
+# picks up DATABASE_URL reliably when launched from IDE or elsewhere.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_DOTENV_PATH = _REPO_ROOT / ".env"
 
 
 class Settings(BaseSettings):
-    """Application settings — override via .env (see .env.example)."""
+    """Application settings — override via .env at repo root (see .env.example).
+
+    Shell / OS environment variables override values from `.env`. If DATABASE_URL
+    never changes after edits, check there is no `DATABASE_URL` set in your shell.
+    """
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(_DOTENV_PATH),
         env_file_encoding="utf-8",
         extra="ignore",
         protected_namespaces=("settings_",),
@@ -49,6 +61,20 @@ class Settings(BaseSettings):
     model_checkpoint_path: str = "./checkpoints/model.pt"
     model_version: str = "dev"
 
+    @model_validator(mode="after")
+    def ensure_asyncpg_driver_in_database_url(self) -> Self:
+        """SQLAlchemy AsyncEngine requires asyncpg. Supabase / dashboards often paste
+        bare `postgresql://…`, which SQLAlchemy maps to sync psycopg2 and breaks `/ready`.
+        """
+        raw = self.database_url.strip()
+        if raw.startswith(("postgresql+asyncpg://", "postgres+asyncpg://")):
+            return self
+        if raw.startswith("postgresql://"):
+            self.database_url = "postgresql+asyncpg://" + raw.removeprefix("postgresql://")
+        elif raw.startswith("postgres://"):
+            self.database_url = "postgresql+asyncpg://" + raw.removeprefix("postgres://")
+        return self
+
 
 @lru_cache
 def get_settings() -> Settings:
@@ -59,3 +85,24 @@ def get_settings() -> Settings:
 def sync_database_url(url: str) -> str:
     """Convert an async SQLAlchemy URL to its sync form (used by the migration runner)."""
     return url.replace("+asyncpg", "").replace("+psycopg", "")
+
+
+def database_hostname(url: str) -> str:
+    """Hostname only — safe to log (no credentials). Used at API startup."""
+    from urllib.parse import urlparse
+
+    normalized = url.replace("postgresql+asyncpg://", "postgresql://").replace(
+        "postgres://", "postgresql://"
+    )
+    parsed = urlparse(normalized)
+    return parsed.hostname or "(missing-host)"
+
+
+def resolve_repo_relative_path(path: str | None) -> str | None:
+    """Resolve a path relative to repo root (where ``.env`` lives), not ``os.getcwd()``."""
+    if path is None or not str(path).strip():
+        return None
+    p = Path(str(path).strip()).expanduser()
+    if p.is_absolute():
+        return str(p.resolve())
+    return str((_REPO_ROOT / p).resolve())

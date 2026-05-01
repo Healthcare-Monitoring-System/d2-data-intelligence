@@ -12,9 +12,40 @@ TODO (API track):
 
 from __future__ import annotations
 
+import logging
+import socket
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from fastapi.requests import Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 
 from d2.api.routes import health, vitals, vitals_routes, patients, alerts, devices, reports
+from d2.config import database_hostname, get_settings
+from d2.db.connection import dispose_engine
+
+log = logging.getLogger(__name__)
+
+_DB_UNREACHABLE_BODY: dict[str, str] = {
+    "detail": (
+        "Cannot connect to the database. Check DATABASE_URL (host, port, SSL), "
+        "network, VPN, and DNS. An empty patients table would return HTTP 200 with []."
+    )
+}
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    """Log which DB the process uses; release engine on shutdown."""
+    settings = get_settings()
+    log.info(
+        "API using database host=%s pg_ssl_required=%s env_file=repo-root .env",
+        database_hostname(settings.database_url),
+        settings.pg_ssl_required,
+    )
+    yield
+    await dispose_engine()
 
 
 def create_app() -> FastAPI:
@@ -22,7 +53,30 @@ def create_app() -> FastAPI:
         title="D2 Intelligence API",
         description="Data & Intelligence layer — vitals scoring, history, alerts integration.",
         version="0.1.0",
+        lifespan=_lifespan,
     )
+
+    def _db_unreachable_response(
+        _request: Request, label: str, exc: BaseException
+    ) -> JSONResponse:
+        log.warning("Database connection failed (%s): %s", label, exc)
+        return JSONResponse(status_code=503, content=_DB_UNREACHABLE_BODY)
+
+    @app.exception_handler(OperationalError)
+    async def _db_sa_error(request: Request, exc: OperationalError) -> JSONResponse:
+        """SQLAlchemy-wrapped connect / pool checkout failures."""
+        return _db_unreachable_response(request, "operational", exc)
+
+    @app.exception_handler(socket.gaierror)
+    async def _db_dns_error(request: Request, exc: socket.gaierror) -> JSONResponse:
+        """asyncpg often surfaces DNS failures as raw ``socket.gaierror`` (not OperationalError)."""
+        return _db_unreachable_response(request, "dns", exc)
+
+    @app.exception_handler(ConnectionRefusedError)
+    async def _db_refused(request: Request, exc: ConnectionRefusedError) -> JSONResponse:
+        """Nothing listening on host:port (wrong port, DB down, firewall)."""
+        return _db_unreachable_response(request, "refused", exc)
+
     app.include_router(health.router, tags=["health"])
     app.include_router(vitals.router, prefix="/v1", tags=["vitals"])
     app.include_router(vitals_routes.router, prefix="/api", tags=["vitals"])

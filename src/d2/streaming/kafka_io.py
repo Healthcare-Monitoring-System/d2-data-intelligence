@@ -18,7 +18,7 @@ from typing import Any
 
 from kafka import KafkaConsumer, KafkaProducer
 
-from d2.config import Settings
+from d2.config import Settings, resolve_repo_relative_path
 
 log = logging.getLogger(__name__)
 
@@ -27,12 +27,15 @@ def _ssl_kwargs(settings: Settings) -> dict[str, Any]:
     if settings.kafka_security_protocol.upper() == "PLAINTEXT":
         return {"security_protocol": "PLAINTEXT"}
     kwargs: dict[str, Any] = {"security_protocol": settings.kafka_security_protocol}
-    if settings.kafka_ssl_cafile:
-        kwargs["ssl_cafile"] = settings.kafka_ssl_cafile
-    if settings.kafka_ssl_certfile:
-        kwargs["ssl_certfile"] = settings.kafka_ssl_certfile
-    if settings.kafka_ssl_keyfile:
-        kwargs["ssl_keyfile"] = settings.kafka_ssl_keyfile
+    ca = resolve_repo_relative_path(settings.kafka_ssl_cafile)
+    cert = resolve_repo_relative_path(settings.kafka_ssl_certfile)
+    key = resolve_repo_relative_path(settings.kafka_ssl_keyfile)
+    if ca:
+        kwargs["ssl_cafile"] = ca
+    if cert:
+        kwargs["ssl_certfile"] = cert
+    if key:
+        kwargs["ssl_keyfile"] = key
     return kwargs
 
 
