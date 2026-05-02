@@ -101,23 +101,6 @@ jobs:
 
       - name: Verify scored output
         run: |
-<<<<<<< Updated upstream
-          docker exec -i d2-kafka kafka-console-consumer \
-            --bootstrap-server localhost:9092 \
-            --topic vitals.scored \
-            --from-beginning \
-            --max-messages 1 \
-            --timeout-ms 30000 | grep -F '"device_id": "smoke-critical"'
-
-      - name: Verify alert output
-        run: |
-          docker exec -i d2-kafka kafka-console-consumer \
-            --bootstrap-server localhost:9092 \
-            --topic alerts \
-            --from-beginning \
-            --max-messages 1 \
-            --timeout-ms 30000 | grep -F '"device_id": "smoke-critical"'
-=======
           set -euo pipefail
 
           docker exec d2-kafka kafka-topics \
@@ -173,7 +156,6 @@ jobs:
           echo "Timed out waiting for alerts message"
           docker compose logs --no-color kafka worker api
           exit 1
->>>>>>> Stashed changes
 
       - name: Show Docker Compose status
         if: always()
