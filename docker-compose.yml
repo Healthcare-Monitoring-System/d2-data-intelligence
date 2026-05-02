@@ -1,0 +1,151 @@
+version: '3.9'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: d2-postgres
+    environment:
+      POSTGRES_USER: d2
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-d2_dev_password}
+      POSTGRES_DB: d2_vitals
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U d2"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - d2-network
+    restart: unless-stopped
+
+  # D2 API Service
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: d2-api
+    environment:
+      # API Configuration
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      
+      # Database
+      DATABASE_URL: postgresql+asyncpg://${DB_USER:-d2}:${DB_PASSWORD:-d2_dev_password}@postgres:5432/${DB_NAME:-d2_vitals}
+      PG_SSL_REQUIRED: "false"
+      
+      # Kafka (optional, for streaming features in future)
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      KAFKA_TOPIC_VITALS_RAW: ${KAFKA_TOPIC_VITALS_RAW:-pulse-data}
+      KAFKA_TOPIC_VITALS_SCORED: ${KAFKA_TOPIC_VITALS_SCORED:-vitals.scored}
+      KAFKA_TOPIC_ALERTS: ${KAFKA_TOPIC_ALERTS:-alerts}
+      KAFKA_CONSUMER_GROUP: ${KAFKA_CONSUMER_GROUP:-d2-scoring-workers}
+      KAFKA_SECURITY_PROTOCOL: PLAINTEXT  # Use SSL in production
+      
+      # ML
+      MODEL_CHECKPOINT_PATH: ./checkpoints/model.pt
+      MODEL_VERSION: ${MODEL_VERSION:-0.1.0}
+      
+      # Python
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      # Mount local source for development (hot reload if running with --reload)
+      - ./src:/app/src:ro
+      - ./checkpoints:/app/checkpoints
+    networks:
+      - d2-network
+    command: uvicorn d2.api.app:app --host 0.0.0.0 --port 8000
+    restart: unless-stopped
+
+  # D2 Streaming Worker (Kafka Consumer/Processor)
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: d2-worker
+    environment:
+      # Database
+      DATABASE_URL: postgresql+asyncpg://${DB_USER:-d2}:${DB_PASSWORD:-d2_dev_password}@postgres:5432/${DB_NAME:-d2_vitals}
+      PG_SSL_REQUIRED: "false"
+      
+      # Kafka
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      KAFKA_TOPIC_VITALS_RAW: ${KAFKA_TOPIC_VITALS_RAW:-pulse-data}
+      KAFKA_TOPIC_VITALS_SCORED: ${KAFKA_TOPIC_VITALS_SCORED:-vitals.scored}
+      KAFKA_TOPIC_ALERTS: ${KAFKA_TOPIC_ALERTS:-alerts}
+      KAFKA_CONSUMER_GROUP: ${KAFKA_CONSUMER_GROUP:-d2-scoring-workers}
+      KAFKA_SECURITY_PROTOCOL: PLAINTEXT  # Use SSL in production
+      
+      # ML
+      MODEL_CHECKPOINT_PATH: ./checkpoints/model.pt
+      MODEL_VERSION: ${MODEL_VERSION:-0.1.0}
+      
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    volumes:
+      - ./src:/app/src:ro
+      - ./checkpoints:/app/checkpoints
+    networks:
+      - d2-network
+    command: python -m d2.streaming.worker
+    restart: unless-stopped
+
+  # Kafka (optional: local development Kafka broker)
+  # In production, use managed Kafka (Aiven, AWS MSK, Confluent Cloud)
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: d2-kafka
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    depends_on:
+      - zookeeper
+    ports:
+      - "29092:29092"
+    networks:
+      - d2-network
+    healthcheck:
+      test: kafka-broker-api-versions --bootstrap-server localhost:9092
+      interval: 5s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+
+  # Zookeeper (required by Kafka)
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: d2-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - d2-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  d2-network:
+    driver: bridge
