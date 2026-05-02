@@ -1,0 +1,64 @@
+# Git
+.git
+.gitignore
+.github
+
+# Python
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.Python
+.venv
+venv/
+env/
+ENV/
+.pytest_cache
+.coverage
+*.egg-info
+dist/
+build/
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+
+# Data
+data/
+notebooks/
+
+# Kafka certificates (will be mounted via volumes in production)
+Kafka\ stream\ and\ database/
+Kafka stream and database/
+infra/certs/
+
+# Documentation
+docs/
+README.md
+
+# CI/CD
+.github/workflows/
+
+# Tests (optional - include if you want to run tests in container)
+test_*.py
+tests/
+
+# Node/npm (if any frontend build artifacts)
+node_modules/
+dist/
+
+# Docker files (don't need to be in image)
+.dockerignore
+docker-compose*.yml
+Dockerfile
