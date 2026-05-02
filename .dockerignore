@@ -40,6 +40,8 @@ notebooks/
 
 # Kafka certificates (will be mounted via volumes in production)
 Kafka\ stream\ and\ database/
+Kafka stream and database/
+infra/certs/
 
 # Documentation
 docs/
@@ -50,6 +52,7 @@ README.md
 
 # Tests (optional - include if you want to run tests in container)
 test_*.py
+tests/
 
 # Node/npm (if any frontend build artifacts)
 node_modules/

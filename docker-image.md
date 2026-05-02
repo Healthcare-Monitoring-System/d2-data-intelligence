@@ -91,7 +91,8 @@ D1 Devices / External Kafka  →  D2 Worker  →  PostgreSQL
 **Purpose:** Builds an optimized Docker image with the D2 application.
 
 **Key Features:**
-- **Builder stage:** Compiles Python packages with build dependencies (gcc, g++)
+- **Builder stage:** Installs Python dependencies into a reusable virtualenv
+- **CPU PyTorch wheel:** Avoids downloading the CUDA runtime stack during Docker/CI builds
 - **Runtime stage:** Minimal image with only runtime dependencies
 - **Non-root user:** Runs as `appuser` (UID 1000) for security
 - **Health check:** Verifies API is responding on port 8000
@@ -105,10 +106,11 @@ D1 Devices / External Kafka  →  D2 Worker  →  PostgreSQL
 
 **Services:**
 1. **postgres** - PostgreSQL 16 database
-2. **api** - FastAPI application server
-3. **worker** - Kafka consumer/streaming processor
-4. **kafka** - Kafka broker (for local development)
-5. **zookeeper** - Zookeeper (required by Kafka)
+2. **migrate** - One-shot SQL migration runner
+3. **api** - FastAPI application server
+4. **worker** - Kafka consumer/streaming processor
+5. **kafka** - Kafka broker (for local development)
+6. **zookeeper** - Zookeeper (required by Kafka)
 
 **Features:**
 - Health checks on critical services
@@ -130,9 +132,9 @@ D1 Devices / External Kafka  →  D2 Worker  →  PostgreSQL
 
 ### 4. **.env.docker** - Environment defaults
 
-**Purpose:** Provides sensible defaults for docker-compose variables. Can be overridden via:
-- `-e` flags: `docker-compose -e DB_PASSWORD=new_pass`
-- `.env.local` file (not committed)
+**Purpose:** Provides sensible defaults for Docker Compose variables. Can be used with:
+- `docker compose --env-file .env.docker ...`
+- `.env` file in the repo root (not committed)
 - Shell environment variables
 
 ---
@@ -146,7 +148,7 @@ D1 Devices / External Kafka  →  D2 Worker  →  PostgreSQL
 ### Verify Installation
 ```bash
 docker --version
-docker-compose --version
+docker compose version
 ```
 
 ### System Requirements
@@ -163,39 +165,41 @@ docker-compose --version
 cd /home/nadeesha/d2-data-intelligence
 ```
 
-### 2. Create Environment File
+### 2. Optional Environment File
 ```bash
-# Copy .env.docker to .env.local (optional overrides)
-cp .env.docker .env.local
+# Defaults in docker-compose.yml are enough for local development.
+# To make the defaults explicit, use:
+docker compose --env-file .env.docker config
 
-# Or use .env.docker as-is (default development settings)
+# For private local overrides, create .env (gitignored by default):
+cp .env.docker .env
 ```
 
 ### 3. Build Images
 ```bash
 # Build API and worker images
-docker-compose build
+docker compose build
 
 # Build specific service
-docker-compose build api
+docker compose build api
 ```
 
 ### 4. Start Services
 ```bash
 # Start all services in background
-docker-compose up -d
+docker compose up -d
 
 # Start with logs visible
-docker-compose up
+docker compose up
 
 # Start specific services only
-docker-compose up -d postgres api
+docker compose up -d postgres api
 ```
 
 ### 5. Verify Services
 ```bash
 # Check running containers
-docker-compose ps
+docker compose ps
 
 # Expected output:
 # NAME           STATUS           PORTS
@@ -211,8 +215,8 @@ docker-compose ps
 # Check API health
 curl http://localhost:8000/health
 
-# Expected response:
-# {"status":"ok","database":"connected",...}
+# Check API readiness, including the database connection
+curl http://localhost:8000/ready
 
 # View OpenAPI docs
 open http://localhost:8000/docs   # macOS
@@ -223,10 +227,10 @@ start http://localhost:8000/docs  # Windows
 ### 7. Stop Services
 ```bash
 # Stop and remove containers (volumes persist)
-docker-compose down
+docker compose down
 
 # Stop and remove containers AND volumes
-docker-compose down -v
+docker compose down -v
 ```
 
 ---
@@ -269,7 +273,7 @@ curl http://localhost:8000/ready
 - **Command:** `python -m d2.streaming.worker`
 - **Depends On:** postgres (healthy), kafka (healthy)
 - **Purpose:** Consumes raw vitals from Kafka, scores them, persists to DB
-- **Logs:** `docker-compose logs worker`
+- **Logs:** `docker compose logs worker`
 
 ### Kafka (Local Development)
 - **Image:** `confluentinc/cp-kafka:7.5.0`
@@ -283,7 +287,7 @@ curl http://localhost:8000/ready
 kafka-topics --bootstrap-server localhost:29092 --list
 
 # Or from container
-docker-compose exec kafka kafka-topics --bootstrap-server kafka:9092 --list
+docker compose exec kafka kafka-topics --bootstrap-server kafka:9092 --list
 ```
 
 ### Zookeeper
@@ -300,16 +304,16 @@ docker-compose exec kafka kafka-topics --bootstrap-server kafka:9092 --list
 **Scenario:** Developing API endpoints, testing features locally.
 
 ```bash
-# 1. Start stack with API in foreground (see logs in real-time)
-docker-compose up api postgres
+# 1. Start stack with API in foreground (see logs in real time)
+docker compose up api postgres
 
 # 2. In another terminal, watch logs
-docker-compose logs -f api
+docker compose logs -f api
 
 # 3. Edit Python files in src/d2/api/routes/
-# Changes reflect immediately (volume mount: ./src:/app/src:ro)
+# Compose runs uvicorn with --reload, so API changes restart automatically.
 
-# 4. Stop with Ctrl+C, restart with docker-compose up api
+# 4. Stop with Ctrl+C, restart with docker compose up api
 ```
 
 **Why it works:** Volume mounts (`./src:/app/src:ro`) allow local code changes to be seen by the container. Running with `--reload` flag in uvicorn detects changes and restarts.
@@ -322,22 +326,22 @@ docker-compose logs -f api
 
 ```bash
 # 1. Start all services
-docker-compose up -d
+docker compose up -d
 
-# 2. Seed database (if needed)
-docker-compose exec api python -c "from d2.db import connection; connection.init_db()"
+# 2. Apply/re-apply database migrations if needed
+docker compose run --rm migrate
 
 # 3. Run test suite
-docker-compose exec api pytest tests/
+docker compose exec api pytest
 
 # 4. Monitor worker processing
-docker-compose logs -f worker
+docker compose logs -f worker
 
 # 5. Query database
-docker-compose exec postgres psql -U d2 -d d2_vitals -c "SELECT * FROM patients LIMIT 5;"
+docker compose exec postgres psql -U d2 -d d2_vitals -c "SELECT * FROM patients LIMIT 5;"
 
 # 6. Clean up
-docker-compose down -v
+docker compose down -v
 ```
 
 ---
@@ -348,20 +352,20 @@ docker-compose down -v
 
 ```bash
 # Check service status and error logs
-docker-compose ps          # Shows status of each container
-docker-compose logs api    # Last 100 lines of API logs
-docker-compose logs -f api # Tail logs in real-time
+docker compose ps          # Shows status of each container
+docker compose logs api    # Last 100 lines of API logs
+docker compose logs -f api # Tail logs in real-time
 
 # Inspect a running container
-docker-compose exec api bash
+docker compose exec api bash
   # Inside container:
   env | grep DATABASE_URL  # Verify env vars
   ping postgres            # Test network connectivity
   python -c "from d2 import config; print(config.get_settings())"
 
 # Check service dependencies
-docker-compose logs postgres
-docker-compose logs kafka
+docker compose logs postgres
+docker compose logs kafka
 ```
 
 ---
@@ -383,7 +387,7 @@ docker-compose logs kafka
    - Aiven, Confluent Cloud, or AWS MSK for Kafka (not local container)
    - Managed services provide HA, backups, monitoring
 
-3. **Update docker-compose for production:**
+3. **Update docker compose for production:**
    ```yaml
    # Remove postgres and kafka services
    # Update environment variables to point to external services
@@ -411,56 +415,9 @@ docker-compose logs kafka
 
 **Scenario:** Automatically build and test on every commit.
 
-**Create `.github/workflows/docker.yml`:**
+The repo includes `.github/workflows/ci.yml`, which now runs Python tests, applies database migrations, validates `docker compose config`, builds the app image, and smoke-tests `/ready` through the compose stack.
 
-```yaml
-name: Docker Build & Test
-
-on:
-  push:
-    branches: [main, develop]
-  pull_request:
-    branches: [main, develop]
-
-jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
-    
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: d2_vitals_test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-    
-    steps:
-      - uses: actions/checkout@v3
-      
-      - name: Build Docker image
-        run: docker build -t d2:${{ github.sha }} .
-      
-      - name: Run tests in container
-        run: |
-          docker run --rm \
-            --network host \
-            -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/d2_vitals_test \
-            d2:${{ github.sha }} \
-            pytest tests/
-      
-      - name: Push to registry (main branch only)
-        if: github.ref == 'refs/heads/main'
-        run: |
-          echo ${{ secrets.DOCKER_PASSWORD }} | docker login -u ${{ secrets.DOCKER_USERNAME }} --password-stdin
-          docker tag d2:${{ github.sha }} myrepo/d2:latest
-          docker push myrepo/d2:latest
-```
+For registry publishing, add a separate deploy job on `main` after the Docker smoke test passes.
 
 ---
 
@@ -473,7 +430,7 @@ All configuration is environment-driven. Key variables:
 #### Database
 - `DATABASE_URL` - PostgreSQL connection string (asyncpg driver)
 - `PG_SSL_REQUIRED` - Boolean; enable TLS for remote databases
-- `DB_USER`, `DB_PASSWORD`, `DB_NAME` - Used by docker-compose only
+- `DB_USER`, `DB_PASSWORD`, `DB_NAME` - Used by docker compose only
 
 #### API
 - `API_HOST` - Bind address (0.0.0.0 for all interfaces)
@@ -496,23 +453,23 @@ All configuration is environment-driven. Key variables:
 
 **Priority order (highest to lowest):**
 1. Shell environment: `export DATABASE_URL=...`
-2. Docker-compose `-e`: `docker-compose -e DATABASE_URL=... up`
+2. Compose env file: `docker compose --env-file .env.docker up`
 3. `.env` file in repo root
 4. Defaults in code / `.env.docker`
 
 **Example:**
 ```bash
 # Override for single run
-docker-compose -e LOG_LEVEL=DEBUG -e API_PORT=9000 up
+LOG_LEVEL=DEBUG API_PORT=9000 docker compose up
 
-# Or create .env.local and source it
-cat > .env.local <<EOF
+# Or create .env and let Docker Compose read it automatically
+cat > .env <<EOF
 LOG_LEVEL=DEBUG
 DB_PASSWORD=secure_password_here
 KAFKA_BOOTSTRAP_SERVERS=prod-kafka.example.com:9092
 EOF
 
-docker-compose --env-file .env.local up
+docker compose up
 ```
 
 ---
@@ -552,7 +509,7 @@ worker:         # Single container
 - **Logging:** Centralized logging (Splunk, DataDog, CloudWatch, etc.)
 - **CI/CD:** GitHub Actions, GitLab CI, Jenkins, ArgoCD
 
-**Example Production docker-compose (external services only):**
+**Example Production docker compose (external services only):**
 ```yaml
 version: '3.9'
 
@@ -596,61 +553,61 @@ services:
 ### Build and Startup
 ```bash
 # Build all images
-docker-compose build
+docker compose build
 
 # Build specific service
-docker-compose build api
+docker compose build api
 
 # Start all services
-docker-compose up -d
+docker compose up -d
 
 # Start with logs visible
-docker-compose up
+docker compose up
 
 # Start specific services
-docker-compose up -d postgres kafka
+docker compose up -d postgres kafka
 ```
 
 ### Service Management
 ```bash
 # View running containers
-docker-compose ps
+docker compose ps
 
 # Check service logs
-docker-compose logs api
-docker-compose logs -f api          # Tail (-f = follow)
-docker-compose logs --tail=50 api   # Last 50 lines
+docker compose logs api
+docker compose logs -f api          # Tail (-f = follow)
+docker compose logs --tail=50 api   # Last 50 lines
 
 # Execute command in running container
-docker-compose exec api bash
-docker-compose exec api pytest tests/
+docker compose exec api bash
+docker compose exec api pytest tests/
 
 # Stop services
-docker-compose stop
+docker compose stop
 
 # Restart services
-docker-compose restart api
+docker compose restart api
 
 # Remove containers (keep volumes)
-docker-compose down
+docker compose down
 
 # Remove containers and volumes
-docker-compose down -v
+docker compose down -v
 ```
 
 ### Database Interactions
 ```bash
 # Connect to PostgreSQL
-docker-compose exec postgres psql -U d2 -d d2_vitals
+docker compose exec postgres psql -U d2 -d d2_vitals
 
 # Run migrations
-docker-compose exec api python -m d2.db.migrations.run
+docker compose exec api python -m d2.db.migrations.run
 
 # Backup database
-docker-compose exec postgres pg_dump -U d2 d2_vitals > backup.sql
+docker compose exec postgres pg_dump -U d2 d2_vitals > backup.sql
 
 # Restore database
-docker-compose exec -T postgres psql -U d2 d2_vitals < backup.sql
+docker compose exec -T postgres psql -U d2 d2_vitals < backup.sql
 ```
 
 ### Debugging
@@ -691,7 +648,7 @@ docker system prune -a
 ### Issue: "Cannot connect to the database"
 
 **Symptoms:**
-- `docker-compose logs api` shows `OperationalError: (asyncpg.exceptions.IntegrityConstraintViolationError)`
+- `docker compose logs api` shows `OperationalError: (asyncpg.exceptions.IntegrityConstraintViolationError)`
 - `GET /ready` returns 503
 
 **Causes:**
@@ -702,20 +659,20 @@ docker system prune -a
 **Solutions:**
 ```bash
 # Check PostgreSQL health
-docker-compose ps postgres          # Status column should be "Up (healthy)"
-docker-compose logs postgres        # Check for startup errors
+docker compose ps postgres          # Status column should be "Up (healthy)"
+docker compose logs postgres        # Check for startup errors
 
 # Verify DATABASE_URL
-docker-compose exec api echo $DATABASE_URL
+docker compose exec api echo $DATABASE_URL
 
 # Test connectivity from API container
-docker-compose exec api bash
+docker compose exec api bash
 ping postgres
 psql -h postgres -U d2 -d d2_vitals -c "SELECT 1"  # Inside container
 
 # Restart PostgreSQL
-docker-compose restart postgres
-docker-compose up api               # Retry after restart
+docker compose restart postgres
+docker compose up api               # Retry after restart
 ```
 
 ---
@@ -723,8 +680,8 @@ docker-compose up api               # Retry after restart
 ### Issue: "Worker keeps restarting"
 
 **Symptoms:**
-- `docker-compose ps` shows worker status as "Restarting"
-- `docker-compose logs worker` shows errors
+- `docker compose ps` shows worker status as "Restarting"
+- `docker compose logs worker` shows errors
 
 **Causes:**
 1. Kafka broker not available
@@ -734,18 +691,18 @@ docker-compose up api               # Retry after restart
 **Solutions:**
 ```bash
 # Check Kafka status
-docker-compose ps kafka             # Should be "Up (healthy)"
-docker-compose logs kafka
+docker compose ps kafka             # Should be "Up (healthy)"
+docker compose logs kafka
 
 # Check worker logs
-docker-compose logs -f worker
+docker compose logs -f worker
 
 # Test Kafka connectivity from worker
-docker-compose exec worker bash
+docker compose exec worker bash
 python -c "from d2.streaming.kafka_io import create_consumer; create_consumer()"
 
 # Temporarily disable worker to debug API
-docker-compose up -d api postgres  # Without worker
+docker compose up -d api postgres  # Without worker
 ```
 
 ---
@@ -753,7 +710,7 @@ docker-compose up -d api postgres  # Without worker
 ### Issue: "Port already in use"
 
 **Symptoms:**
-- `docker-compose up` fails: `Address already in use` or `Ports are not available`
+- `docker compose up` fails: `Address already in use` or `Ports are not available`
 
 **Causes:**
 - Another service/container using port 5432, 8000, or 29092
@@ -768,8 +725,8 @@ netstat -ano | findstr :8000        # Windows
 kill -9 <PID>                       # macOS/Linux
 taskkill /PID <PID> /F              # Windows
 
-# Or use different port in docker-compose
-docker-compose -e API_PORT=9000 -e POSTGRES_PORT=5433 up
+# Or use different ports for this run
+API_PORT=9000 POSTGRES_PORT=5433 docker compose up
 ```
 
 ---
@@ -777,7 +734,7 @@ docker-compose -e API_PORT=9000 -e POSTGRES_PORT=5433 up
 ### Issue: "Volume permission denied"
 
 **Symptoms:**
-- `docker-compose exec api` commands fail with permission errors
+- `docker compose exec api` commands fail with permission errors
 - Logs show "PermissionError"
 
 **Causes:**
@@ -790,12 +747,12 @@ docker-compose -e API_PORT=9000 -e POSTGRES_PORT=5433 up
 docker volume inspect postgres_data
 
 # Run with explicit user/group
-docker-compose exec --user root api bash
+docker compose exec --user root api bash
 chown -R appuser:appuser /app
 
 # Or rebuild image and restart
-docker-compose down -v
-docker-compose up -d --build
+docker compose down -v
+docker compose up -d --build
 ```
 
 ---
@@ -803,7 +760,7 @@ docker-compose up -d --build
 ### Issue: "Image build fails"
 
 **Symptoms:**
-- `docker-compose build` fails with compilation errors
+- `docker compose build` fails with compilation errors
 
 **Causes:**
 - Missing system dependencies (gcc, etc.)
@@ -813,13 +770,13 @@ docker-compose up -d --build
 **Solutions:**
 ```bash
 # Clear build cache and retry
-docker-compose build --no-cache api
+docker compose build --no-cache api
 
 # Check Dockerfile syntax
 docker build --no-cache -f Dockerfile .
 
 # Run build in verbose mode
-docker-compose build --verbose api
+docker compose build --verbose api
 ```
 
 ---
@@ -875,7 +832,7 @@ docker-compose build --verbose api
 
 For issues or questions:
 1. Check [Troubleshooting](#troubleshooting) section
-2. Review container logs: `docker-compose logs <service>`
+2. Review container logs: `docker compose logs <service>`
 3. Consult [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for D2 architecture
 4. See [Kafka stream and database/HOW_TO_RUN.md](Kafka%20stream%20and%20database/HOW_TO_RUN.md) for streaming details
 

@@ -1,17 +1,14 @@
-# CI — run on every PR to main. Extend with Docker services for integration tests when ready.
-#
-# TODO (Platform / CI owner — see docs/MEMBER_ROLES.md Member 5):
-#   - Add matrix Python versions if required by course.
-#   - Cache pip; add ruff/mypy jobs.
-#   - Optional: integration job with docker-compose from infra/.
-
 name: CI
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main, develop]
   pull_request:
-    branches: [ main, develop ]
+    branches: [main, develop]
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  TORCH_CPU_VERSION: 2.5.1+cpu
 
 jobs:
   test:
@@ -27,7 +24,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready -U d2
+          --health-cmd "pg_isready -U d2 -d d2_vitals"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -36,64 +33,98 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-
-      - name: Cache pip
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            pyproject.toml
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip setuptools wheel
+          pip install \
+            --index-url https://download.pytorch.org/whl/cpu \
+            --extra-index-url https://pypi.org/simple \
+            "torch==${TORCH_CPU_VERSION}"
           pip install -r requirements.txt
           pip install -e ".[dev]"
-        env:
-          PIP_DISABLE_PIP_VERSION_CHECK: 1
 
-      - name: Wait for Postgres
-        run: |
-          for i in {1..30}; do
-            pg_isready -h localhost -p 5432 -U d2 && break || sleep 1;
-          done
+      - name: Run database migrations
+        env:
+          PYTHONPATH: src
+          DATABASE_URL: postgresql+asyncpg://d2:d2_dev_password@localhost:5432/d2_vitals
+          PG_SSL_REQUIRED: "false"
+        run: python -m d2.db.migrations.run
 
       - name: Run tests
         env:
           PYTHONPATH: src
           DATABASE_URL: postgresql+asyncpg://d2:d2_dev_password@localhost:5432/d2_vitals
-        run: |
-          pytest -q --maxfail=1
+          PG_SSL_REQUIRED: "false"
+        run: pytest -q --maxfail=1
 
-      - name: Upload test artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-artifacts
-          path: .pytest_cache
-
-  build-image:
-    name: Build Docker image
+  docker:
+    name: Docker build and end-to-end smoke test
     runs-on: ubuntu-latest
     needs: test
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build Docker image
-        run: |
-          docker build -t d2:${{ github.sha }} .
+      - name: Validate Docker Compose
+        run: docker compose config
 
-      - name: Save image and upload artifact
+      - name: Build application images
+        run: docker compose build api worker migrate
+
+      - name: Start full stack
+        run: docker compose up -d postgres zookeeper kafka migrate api worker
+
+      - name: Wait for API readiness
         run: |
-          docker save d2:${{ github.sha }} | gzip > d2_${{ github.sha }}.tar.gz
-      - uses: actions/upload-artifact@v4
-        with:
-          name: d2-image
-          path: d2_${{ github.sha }}.tar.gz
-      - name: Cleanup saved image
-        run: rm -f d2_${{ github.sha }}.tar.gz
+          for i in {1..60}; do
+            if curl -fsS http://localhost:8000/ready; then
+              exit 0
+            fi
+            docker compose ps
+            sleep 2
+          done
+          docker compose logs --no-color postgres zookeeper kafka migrate api worker
+          exit 1
+
+      - name: Publish smoke event
+        run: |
+          printf '%s\n' "{\"device_id\":\"smoke-critical\",\"timestamp\":$(date +%s),\"pulse\":150,\"blood_oxygen\":80,\"temperature\":40.0}" \
+            | docker exec -i d2-kafka kafka-console-producer --broker-list localhost:9092 --topic pulse-data
+
+      - name: Verify scored output
+        run: |
+          docker exec -i d2-kafka kafka-console-consumer \
+            --bootstrap-server localhost:9092 \
+            --topic vitals.scored \
+            --from-beginning \
+            --max-messages 1 \
+            --timeout-ms 30000 | grep -F '"device_id": "smoke-critical"'
+
+      - name: Verify alert output
+        run: |
+          docker exec -i d2-kafka kafka-console-consumer \
+            --bootstrap-server localhost:9092 \
+            --topic alerts \
+            --from-beginning \
+            --max-messages 1 \
+            --timeout-ms 30000 | grep -F '"device_id": "smoke-critical"'
+
+      - name: Show Docker Compose status
+        if: always()
+        run: docker compose ps
+
+      - name: Show Docker logs on failure
+        if: failure()
+        run: docker compose logs --no-color postgres zookeeper kafka migrate api worker
+
+      - name: Cleanup Docker Compose
+        if: always()
+        run: docker compose down -v --remove-orphans
