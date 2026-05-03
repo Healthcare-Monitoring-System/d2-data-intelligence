@@ -31,11 +31,18 @@ from d2.db.connection import get_session_maker
 from d2.db import repository
 from d2.features.vitals_window import build_feature_row
 from d2.models import inference
+from prometheus_client import start_http_server
+
 from d2.observability.metrics import (
+    ALERT_DELIVERY_ATTEMPTS,
+    ALERT_DELIVERY_FAILURES,
     ALERTS_EMITTED,
+    ANOMALY_RESULTS,
     MESSAGES_FAILED,
     MESSAGES_PROCESSED,
     PROCESSING_SECONDS,
+    VITALS_RECEIVED,
+    VITALS_REJECTED,
 )
 from d2.streaming.kafka_io import create_consumer, create_producer
 
@@ -121,6 +128,13 @@ def build_alert(db_row: dict[str, Any]) -> dict[str, Any]:
 def run_worker() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = get_settings()
+    if settings.worker_metrics_enabled:
+        start_http_server(settings.worker_metrics_port, addr=settings.worker_metrics_host)
+        log.info(
+            "worker metrics listening on %s:%s",
+            settings.worker_metrics_host,
+            settings.worker_metrics_port,
+        )
     consumer = create_consumer(settings)
     producer = create_producer(settings)
     session_maker = get_session_maker(settings)
@@ -189,6 +203,10 @@ def _process_one(
     loop: asyncio.AbstractEventLoop,
 ) -> None:
     row = normalize(msg.value)
+    if not _valid_row(row):
+        VITALS_REJECTED.labels(topic=settings.kafka_topic_vitals_raw, reason="invalid_payload").inc()
+        return
+    VITALS_RECEIVED.labels(topic=settings.kafka_topic_vitals_raw).inc()
     history[row["device_id"]].append(to_feature_input(row))
     features = build_feature_row(list(history[row["device_id"]]))
 
@@ -196,6 +214,8 @@ def _process_one(
     if model is not None:
         try:
             score = inference.score_window(features, model) or {}
+            if score:
+                ANOMALY_RESULTS.labels(status=score.get("overall_status", "unknown")).inc()
         except Exception:
             log.exception("score_window failed; falling back to thresholds")
             MESSAGES_FAILED.labels(
@@ -203,6 +223,7 @@ def _process_one(
             ).inc()
 
     db_row = to_db_row(row, features, score, settings.model_version)
+    ANOMALY_RESULTS.labels(status=db_row.get("overall_status") or "unknown").inc()
 
     loop.run_until_complete(_persist_reading(session_maker, db_row))
 
@@ -215,11 +236,16 @@ def _process_one(
     if db_row.get("overall_status") == "critical" or db_row.get("is_falling"):
         alert = build_alert(db_row)
         loop.run_until_complete(_persist_alert(session_maker, alert))
-        producer.send(
-            settings.kafka_topic_alerts,
-            key=row["device_id"].encode("utf-8"),
-            value=alert,
-        )
+        ALERT_DELIVERY_ATTEMPTS.labels(topic=settings.kafka_topic_alerts).inc()
+        try:
+            producer.send(
+                settings.kafka_topic_alerts,
+                key=row["device_id"].encode("utf-8"),
+                value=alert,
+            )
+        except Exception:
+            ALERT_DELIVERY_FAILURES.labels(topic=settings.kafka_topic_alerts).inc()
+            raise
         ALERTS_EMITTED.labels(severity=alert["severity"]).inc()
 
 
@@ -247,6 +273,15 @@ def _try_load_model(settings: Settings) -> Any:
     except Exception:
         log.exception("model load failed — using threshold-only scoring")
         return None
+
+
+def _valid_row(row: dict[str, Any]) -> bool:
+    if not row.get("device_id") or not row.get("ts"):
+        return False
+    has_any_signal = any(
+        row.get(k) is not None for k in ("pulse", "blood_oxygen", "temperature")
+    )
+    return has_any_signal
 
 
 def _to_int(x: Any) -> int | None:
