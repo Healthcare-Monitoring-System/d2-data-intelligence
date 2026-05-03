@@ -20,8 +20,10 @@ from fastapi import FastAPI
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
+import os
+from starlette.middleware.cors import CORSMiddleware
 
-from d2.api.routes import health, vitals, vitals_routes, patients, alerts, devices, reports
+from d2.api.routes import health, vitals, vitals_routes, patients, alerts, devices, reports, auth
 from d2.config import database_hostname, get_settings
 from d2.db.connection import dispose_engine
 
@@ -56,6 +58,18 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
 
+    # Configure CORS origins from environment for dev/frontends.
+    # Provide a comma-separated list in CORS_ALLOW_ORIGINS, e.g. "http://localhost:3000"
+    raw = os.getenv("CORS_ALLOW_ORIGINS", "http://localhost:3000")
+    allow_origins = [o.strip() for o in raw.split(",") if o.strip()]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allow_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     def _db_unreachable_response(
         _request: Request, label: str, exc: BaseException
     ) -> JSONResponse:
@@ -84,6 +98,7 @@ def create_app() -> FastAPI:
     app.include_router(alerts.router, prefix="/api", tags=["alerts"])
     app.include_router(devices.router, prefix="/api", tags=["devices"])
     app.include_router(reports.router, prefix="/api", tags=["reports"])
+    app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
     return app
 
 
