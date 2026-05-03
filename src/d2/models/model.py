@@ -46,7 +46,7 @@ class RiskLevelLSTM(nn.Module):
     Inputs
     ------
     x_seq  : (batch, seq_len, n_seq_features)
-        Time-series of raw vitals (heart_rate, spo2, temperature_c, resp_rate),
+        Time-series of raw vitals (heart_rate, spo2, temperature_c),
         normalised with per-feature mean/std from training.
     x_stat : (batch, n_stat_features)
         Static patient features (age, sex_encoded), normalised.

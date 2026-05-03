@@ -57,8 +57,12 @@ def create_consumer(settings: Settings) -> KafkaConsumer:
         value_deserializer=lambda v: json.loads(v.decode("utf-8")),
         enable_auto_commit=False,
         auto_offset_reset="latest",
-        request_timeout_ms=30000,
-        session_timeout_ms=15000,
+        # Give the worker plenty of time to finish DB + ML work before the
+        # broker considers it dead and evicts it from the group.
+        session_timeout_ms=60000,       # 60 s — broker eviction threshold
+        heartbeat_interval_ms=20000,    # 20 s — send heartbeat 3× per session window
+        max_poll_interval_ms=300000,    # 5 min — max time between poll() calls
+        request_timeout_ms=90000,       # must be > session_timeout_ms
         api_version=_API_VERSION,
         **_ssl_kwargs(settings),
     )

@@ -26,6 +26,8 @@ from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Any
 
+from kafka.errors import CommitFailedError
+
 from d2.config import Settings, get_settings
 from d2.db.connection import get_session_maker
 from d2.db import repository
@@ -158,8 +160,19 @@ def run_worker() -> None:
             t0 = time.perf_counter()
             try:
                 _process_one(msg, history, model, settings, session_maker, producer, loop, lstm_model=lstm_model)
-                consumer.commit()
                 MESSAGES_PROCESSED.labels(topic=settings.kafka_topic_vitals_raw).inc()
+                try:
+                    consumer.commit()
+                except CommitFailedError:
+                    # Consumer was temporarily evicted (rebalance). The message
+                    # was processed and persisted — skip the commit and continue.
+                    # Kafka will redeliver the message to another consumer in the
+                    # group, which is acceptable under at-least-once semantics.
+                    log.warning(
+                        "offset commit skipped (rebalance) offset=%s partition=%s",
+                        getattr(msg, "offset", None),
+                        getattr(msg, "partition", None),
+                    )
             except Exception:
                 log.exception(
                     "failed offset=%s partition=%s — not committing",

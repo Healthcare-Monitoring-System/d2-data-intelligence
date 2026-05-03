@@ -42,11 +42,16 @@ log = logging.getLogger(__name__)
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _RISK_STATUS = {0: "normal", 1: "warning", 2: "critical"}
 
-# MLP: columns to keep from training_dataset.csv (all go through pd.to_numeric → NaN for strings)
-_MLP_DROP_COLS = {"subject_id", "stay_id", "time", "gender", "risk_level"}
+# MLP: columns to drop from training_dataset.csv.
+# resp_rate and all rr_*/resp_* columns are excluded — no respiratory sensor in hardware.
+_MLP_DROP_COLS = {
+    "subject_id", "stay_id", "time", "gender", "risk_level",
+    "resp_rate", "resp_status",
+    "rr_mean_1h", "rr_std_1h", "rr_trend",
+}
 
-# LSTM: raw vital columns fed as the time series; static demographics
-_LSTM_SEQ_COLS = ["heart_rate", "spo2", "temperature_c", "resp_rate"]
+# LSTM: raw vital time-series columns — resp_rate excluded (no sensor).
+_LSTM_SEQ_COLS = ["heart_rate", "spo2", "temperature_c"]
 _LSTM_STATIC_COLS = ["age", "sex_encoded"]
 _LSTM_SEQ_LEN = 60
 _LSTM_HORIZON_MIN = 30

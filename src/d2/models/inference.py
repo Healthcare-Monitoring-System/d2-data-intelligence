@@ -52,20 +52,20 @@ log = logging.getLogger(__name__)
 _RISK_STATUS: dict[int, str] = {0: "normal", 1: "warning", 2: "critical"}
 
 # MLP feature columns — same order as training (missing ones are filled with 0).
+# resp_rate and all rr_* / resp_status columns are excluded: no respiratory sensor in hardware.
 _MLP_DEFAULT_FEATURE_COLS: list[str] = [
     "age", "gender_num", "icu_los_at_chart_h",
-    "heart_rate", "spo2", "temperature_c", "resp_rate",
-    "hr_status", "spo2_status", "temp_status", "resp_status", "overall_status",
+    "heart_rate", "spo2", "temperature_c",
+    "hr_status", "spo2_status", "temp_status", "overall_status",
     "is_anomaly", "risk_score",
     "hr_mean_1h", "hr_std_1h", "hr_trend",
     "spo2_mean_1h", "spo2_std_1h", "spo2_trend",
     "temp_mean_1h", "temp_std_1h", "temp_trend",
-    "rr_mean_1h", "rr_std_1h", "rr_trend",
     "hospital_expire_flag",
 ]
 
-# LSTM raw vital columns and static columns — same order as VitalDB training.
-_LSTM_DEFAULT_SEQ_COLS: list[str] = ["heart_rate", "spo2", "temperature_c", "resp_rate"]
+# LSTM raw vital columns — resp_rate excluded: no respiratory sensor in hardware.
+_LSTM_DEFAULT_SEQ_COLS: list[str] = ["heart_rate", "spo2", "temperature_c"]
 _LSTM_DEFAULT_STATIC_COLS: list[str] = ["age", "sex_encoded"]
 _LSTM_DEFAULT_SEQ_LEN: int = 60
 _LSTM_DEFAULT_HORIZON_MIN: int = 30
@@ -215,7 +215,7 @@ def score_sequence(
     raw_history:
         Ordered list of raw reading dicts (at least ``model.seq_len`` entries).
         Each dict must contain the keys in ``model.seq_cols``
-        (heart_rate, spo2, temperature_c, resp_rate).
+        (heart_rate, spo2, temperature_c).
     model:
         A ``LoadedModel`` loaded from an LSTM checkpoint.
     age, sex_encoded:
