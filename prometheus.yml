@@ -8,4 +8,4 @@ scrape_configs:
 
   - job_name: "d2-worker"
     static_configs:
-      - targets: ["worker:8000"]
+      - targets: ["worker:8001"]

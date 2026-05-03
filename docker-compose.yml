@@ -155,17 +155,9 @@ services:
       - d2-network
     restart: unless-stopped
 
-volumes:
-  postgres_data:
-    driver: local
-
-networks:
-  d2-network:
-    driver: bridge
-
-#------------------------------
-#Prometheus
-#------------------------------
+  #------------------------------
+  #Prometheus
+  #------------------------------
 
   prometheus:
     image: prom/prometheus
@@ -178,9 +170,9 @@ networks:
       - d2-network
     restart: unless-stopped
 
-#------------------------------
-#Grafana
-#------------------------------
+  #------------------------------
+  #Grafana
+  #------------------------------
 
 
   grafana:
@@ -191,3 +183,12 @@ networks:
     networks:
       - d2-network
     restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  d2-network:
+    driver: bridge
+
