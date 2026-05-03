@@ -34,7 +34,11 @@ async def handle_callback(payload: dict[str, Any] = Body(...)) -> dict[str, bool
 
     client_id = os.getenv("KEYCLOAK_CLIENT_ID", "medicare")
     client_secret = os.getenv("KEYCLOAK_CLIENT_SECRET", "")
-    redirect_uri = os.getenv("KEYCLOAK_REDIRECT_URI", "http://localhost:8000/auth/callback")
+    redirect_uri = os.getenv("KEYCLOAK_REDIRECT_URI", "http://localhost:3000/callback")
+
+    print("client_id:", client_id)
+    print("client_secret:", client_secret)
+    print("redirect_uri:", redirect_uri)
 
     data = {
         "grant_type": "authorization_code",

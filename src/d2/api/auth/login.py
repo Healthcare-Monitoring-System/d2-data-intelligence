@@ -70,7 +70,7 @@ async def start_login(request: Request) -> RedirectResponse:
     params = {
         "client_id": client_id,
         "response_type": "code",
-        "scope": "openid",
+        "scope": "openid profile email",
         "redirect_uri": redirect_uri,
         "state": state,
         "code_challenge": code_challenge,
