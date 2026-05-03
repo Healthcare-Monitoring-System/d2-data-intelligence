@@ -1,0 +1,51 @@
+name: Docker Image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker-image:
+    name: Build and push Docker images
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Docker images
+        run: docker compose build api worker migrate
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push Docker images
+        run: |
+          set -euo pipefail
+
+          registry="ghcr.io/${GITHUB_REPOSITORY}"
+          registry="${registry,,}"
+          tag="${GITHUB_SHA}"
+
+          for service in api worker migrate; do
+            src_image="d2-data-intelligence-${service}:latest"
+            dst_image_tagged="${registry}/${service}:${tag}"
+            dst_image_latest="${registry}/${service}:latest"
+
+            docker tag "${src_image}" "${dst_image_tagged}"
+            docker tag "${src_image}" "${dst_image_latest}"
+
+            docker push "${dst_image_tagged}"
+            docker push "${dst_image_latest}"
+
+            echo "Pushed ${dst_image_latest} and ${dst_image_tagged}"
+          done
