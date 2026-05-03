@@ -86,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          registry="ghcr.io/${{ github.repository }}"
+          registry=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           tag="${{ github.sha }}"
           latest_tag="latest"
 
