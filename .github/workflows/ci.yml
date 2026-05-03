@@ -78,3 +78,28 @@ jobs:
 
       - name: Build application images
         run: docker compose build api worker migrate
+
+      - name: Log in to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Push Docker images to GHCR
+        run: |
+          set -euo pipefail
+
+          registry="ghcr.io/${{ github.repository }}"
+          tag="${{ github.sha }}"
+          latest_tag="latest"
+
+          for service in api worker migrate; do
+            src_image="d2-data-intelligence-${service}:latest"
+            dst_image_tagged="${registry}/${service}:${tag}"
+            dst_image_latest="${registry}/${service}:${latest_tag}"
+
+            docker tag "${src_image}" "${dst_image_tagged}"
+            docker tag "${src_image}" "${dst_image_latest}"
+
+            docker push "${dst_image_tagged}"
+            docker push "${dst_image_latest}"
+
+            echo "✓ Pushed ${service} to ${dst_image_latest} (also tagged ${tag})"
+          done
