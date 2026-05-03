@@ -27,6 +27,9 @@ x-app-environment: &app-environment
   # Python
   PYTHONUNBUFFERED: "1"
 
+  # Metrics
+  WORKER_METRICS_PORT: 9102
+
 services:
   # PostgreSQL Database
   postgres:
@@ -111,9 +114,24 @@ services:
     networks:
       - d2-network
     command: python -m d2.streaming.worker
+    ports:
+      - "9102:9102"
     healthcheck:
       disable: true
     init: true
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    container_name: d2-prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    dns:
+      - 127.0.0.11
+    ports:
+      - "9091:9090"
+    networks:
+      - d2-network
     restart: unless-stopped
 
   # Kafka (optional: local development Kafka broker)
