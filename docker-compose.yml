@@ -183,7 +183,7 @@ networks:
 #------------------------------
 
 
-    grafana:
+  grafana:
     image: grafana/grafana
     container_name: d2-grafana
     ports:
