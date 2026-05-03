@@ -175,7 +175,10 @@ async def list_alerts(
 
 _SELECT_ALL_PATIENTS = text(
     """
-    SELECT id, full_name, date_of_birth, gender, notes, created_at, updated_at
+    SELECT id, full_name, date_of_birth, gender, notes,
+           email, contact_number, avatar_url,
+           admitted_at, discharged_at,
+           created_at, updated_at
     FROM patients
     ORDER BY id
     """
@@ -191,9 +194,9 @@ _SELECT_CURRENT_DEVICES_FOR_PATIENT = text(
 
 _SELECT_PRIMARY_DOCTOR = text(
     """
-    SELECT d.id AS doctor_id, d.display_name
+    SELECT u.id AS doctor_id, u.display_name
     FROM care_team ct
-    JOIN doctors d ON d.id = ct.doctor_id
+    JOIN users u ON u.id = ct.doctor_id
     WHERE ct.patient_id = :patient_id
     ORDER BY CASE WHEN ct.relationship = 'primary' THEN 0 ELSE 1 END, ct.doctor_id
     LIMIT 1
@@ -202,7 +205,8 @@ _SELECT_PRIMARY_DOCTOR = text(
 
 _LIST_DEVICE_CATALOG = text(
     """
-    SELECT d.device_id, d.label, d.hardware_model, d.firmware_version, d.registered_at
+    SELECT d.device_id, d.label, d.hardware_model, d.firmware_version,
+           d.registered_at, d.battery_level, d.device_type, d.connection_status
     FROM devices d
     ORDER BY d.device_id
     """
@@ -316,7 +320,10 @@ async def fetch_latest_overall_from_devices(
 async def fetch_patient_by_id(session: AsyncSession, patient_id: int) -> dict[str, Any] | None:
     stmt = text(
         """
-        SELECT id, full_name, date_of_birth, gender, notes, created_at, updated_at
+        SELECT id, full_name, date_of_birth, gender, notes,
+               email, contact_number, avatar_url,
+               admitted_at, discharged_at,
+               created_at, updated_at
         FROM patients
         WHERE id = :patient_id
         """
