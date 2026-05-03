@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     model_checkpoint_path: str = "./checkpoints/model.pt"
     model_version: str = "dev"
 
+    # Observability — port the worker exposes Prometheus metrics on. Set to 0 to disable.
+    worker_metrics_port: int = 8001
+
 
 @lru_cache
 def get_settings() -> Settings:
