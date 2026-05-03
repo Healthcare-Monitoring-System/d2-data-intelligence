@@ -4,7 +4,6 @@ FastAPI application factory.
 TODO (API track + D4):
   - Add OAuth2 bearer validation middleware (Keycloak JWKS).
   - Add CORS only for known D3 origins in non-local environments.
-  - Mount Prometheus metrics at /metrics.
 
 TODO (API track):
   - Register routers from d2.api.routes; implement OpenAPI examples matching docs/INTEGRATION_D3.md.
@@ -12,7 +11,8 @@ TODO (API track):
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from d2.api.routes import health, vitals, vitals_routes, patients, alerts, devices, reports
 
@@ -30,6 +30,12 @@ def create_app() -> FastAPI:
     app.include_router(alerts.router, prefix="/api", tags=["alerts"])
     app.include_router(devices.router, prefix="/api", tags=["devices"])
     app.include_router(reports.router, prefix="/api", tags=["reports"])
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        """Prometheus scrape endpoint for the API process."""
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
     return app
 
 
