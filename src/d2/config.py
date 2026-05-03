@@ -61,6 +61,14 @@ class Settings(BaseSettings):
     model_checkpoint_path: str = "./checkpoints/model.pt"
     model_version: str = "dev"
 
+    # Observability
+    worker_metrics_enabled: bool = True
+    worker_metrics_host: str = "0.0.0.0"
+    worker_metrics_port: int = 9102
+
+    # Optional Keycloak checks (D4 will supply values)
+    keycloak_well_known_url: str | None = None
+
     @model_validator(mode="after")
     def ensure_asyncpg_driver_in_database_url(self) -> Self:
         """SQLAlchemy AsyncEngine requires asyncpg. Supabase / dashboards often paste
