@@ -31,6 +31,7 @@ from d2.db.connection import get_session_maker
 from d2.db import repository
 from d2.features.vitals_window import build_feature_row
 from d2.models import inference
+from d2.models.inference import LoadedModel
 from d2.observability.metrics import (
     ALERTS_EMITTED,
     MESSAGES_FAILED,
@@ -38,6 +39,9 @@ from d2.observability.metrics import (
     PROCESSING_SECONDS,
 )
 from d2.streaming.kafka_io import create_consumer, create_producer
+
+# LSTM needs at least this many history entries before it can score.
+_LSTM_MIN_HISTORY = 60
 
 log = logging.getLogger(__name__)
 
@@ -128,6 +132,7 @@ def run_worker() -> None:
     history: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=_HISTORY_MAXLEN))
 
     model = _try_load_model(settings)
+    lstm_model = _try_load_lstm_model(settings)
 
     # One persistent event loop for the whole worker lifetime: asyncpg connections
     # are bound to the loop they were created on, so repeated asyncio.run() would
@@ -152,7 +157,7 @@ def run_worker() -> None:
                 break
             t0 = time.perf_counter()
             try:
-                _process_one(msg, history, model, settings, session_maker, producer, loop)
+                _process_one(msg, history, model, settings, session_maker, producer, loop, lstm_model=lstm_model)
                 consumer.commit()
                 MESSAGES_PROCESSED.labels(topic=settings.kafka_topic_vitals_raw).inc()
             except Exception:
@@ -187,6 +192,8 @@ def _process_one(
     session_maker: Any,
     producer: Any,
     loop: asyncio.AbstractEventLoop,
+    *,
+    lstm_model: Any = None,
 ) -> None:
     row = normalize(msg.value)
     history[row["device_id"]].append(to_feature_input(row))
@@ -204,7 +211,50 @@ def _process_one(
 
     db_row = to_db_row(row, features, score, settings.model_version)
 
-    loop.run_until_complete(_persist_reading(session_maker, db_row))
+    reading_id: int = loop.run_until_complete(_persist_reading(session_maker, db_row))
+
+    # Persist MLP prediction in model_predictions table (horizon = 0 min = current risk).
+    if score:
+        loop.run_until_complete(
+            _persist_prediction(
+                session_maker,
+                device_id=row["device_id"],
+                ts=row["ts"],
+                reading_id=reading_id,
+                model_name="mlp_risk",
+                model_version=settings.model_version,
+                horizon_minutes=0,
+                risk_score=score.get("risk_score"),
+                risk_level=score.get("risk_level"),
+                probabilities=score.get("risk_probabilities"),
+            )
+        )
+
+    # LSTM future-risk prediction (30-min horizon) when enough history is buffered.
+    if lstm_model is not None and isinstance(lstm_model, LoadedModel):
+        hist_list = list(history[row["device_id"]])
+        if len(hist_list) >= _LSTM_MIN_HISTORY:
+            try:
+                future_score = inference.score_sequence(hist_list, lstm_model)
+                loop.run_until_complete(
+                    _persist_prediction(
+                        session_maker,
+                        device_id=row["device_id"],
+                        ts=row["ts"],
+                        reading_id=reading_id,
+                        model_name="lstm_risk",
+                        model_version=settings.model_version,
+                        horizon_minutes=lstm_model.horizon_min,
+                        risk_score=future_score.get("future_risk_score"),
+                        risk_level=future_score.get("future_risk_level"),
+                        probabilities=future_score.get("future_risk_probabilities"),
+                    )
+                )
+            except Exception:
+                log.exception("LSTM score_sequence failed — skipping future prediction")
+                MESSAGES_FAILED.labels(
+                    topic=settings.kafka_topic_vitals_raw, stage="lstm_score"
+                ).inc()
 
     producer.send(
         settings.kafka_topic_vitals_scored,
@@ -223,9 +273,37 @@ def _process_one(
         ALERTS_EMITTED.labels(severity=alert["severity"]).inc()
 
 
-async def _persist_reading(session_maker: Any, db_row: dict[str, Any]) -> None:
+async def _persist_reading(session_maker: Any, db_row: dict[str, Any]) -> int:
     async with session_maker() as session:
-        await repository.insert_reading(session, db_row)
+        return await repository.insert_reading(session, db_row)
+
+
+async def _persist_prediction(
+    session_maker: Any,
+    *,
+    device_id: str,
+    ts: Any,
+    reading_id: int | None,
+    model_name: str,
+    model_version: str,
+    horizon_minutes: int,
+    risk_score: float | None,
+    risk_level: int | None,
+    probabilities: list[float] | None,
+) -> None:
+    async with session_maker() as session:
+        await repository.insert_prediction(
+            session,
+            device_id=device_id,
+            ts=ts,
+            reading_id=reading_id,
+            model_name=model_name,
+            model_version=model_version,
+            horizon_minutes=horizon_minutes,
+            risk_score=risk_score,
+            risk_level=risk_level,
+            probabilities=probabilities,
+        )
 
 
 async def _persist_alert(session_maker: Any, alert: dict[str, Any]) -> None:
@@ -242,10 +320,26 @@ def _try_load_model(settings: Settings) -> Any:
     try:
         return inference.load_model(settings.model_checkpoint_path)
     except (FileNotFoundError, NotImplementedError) as exc:
-        log.warning("model not available (%s) — using threshold-only scoring", exc)
+        log.warning("MLP model not available (%s) — using threshold-only scoring", exc)
         return None
     except Exception:
-        log.exception("model load failed — using threshold-only scoring")
+        log.exception("MLP model load failed — using threshold-only scoring")
+        return None
+
+
+def _try_load_lstm_model(settings: Settings) -> Any:
+    path = getattr(settings, "model_lstm_checkpoint_path", "")
+    if not path:
+        return None
+    try:
+        m = inference.load_model(path)
+        log.info("LSTM model loaded from %s (horizon=%d min)", path, m.horizon_min)
+        return m
+    except FileNotFoundError:
+        log.info("LSTM checkpoint not found at %s — future-risk scoring disabled", path)
+        return None
+    except Exception:
+        log.exception("LSTM model load failed — future-risk scoring disabled")
         return None
 
 

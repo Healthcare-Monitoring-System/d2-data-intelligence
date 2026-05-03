@@ -57,9 +57,12 @@ class Settings(BaseSettings):
     kafka_ssl_certfile: str | None = None
     kafka_ssl_keyfile: str | None = None
 
-    # ML (member: ML track) — path to checkpoint or artifact registry URI
-    model_checkpoint_path: str = "./checkpoints/model.pt"
-    model_version: str = "dev"
+    # ML (member: ML track) — paths to checkpoints or artifact registry URIs
+    # MLP: current risk level (0/1/2)
+    model_checkpoint_path: str = "./checkpoints/risk_level_mlp.pt"
+    # LSTM: future risk level 30 minutes ahead (set to empty string to disable)
+    model_lstm_checkpoint_path: str = "./checkpoints/risk_level_lstm_vitaldb.pt"
+    model_version: str = "0.1.0"
 
     @model_validator(mode="after")
     def ensure_asyncpg_driver_in_database_url(self) -> Self:

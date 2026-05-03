@@ -384,3 +384,57 @@ async def acknowledge_alert(session: AsyncSession, alert_id: int) -> bool:
     changed = row is not None
     await session.commit()
     return changed
+
+
+# ---------------------------------------------------------------------------
+# model_predictions — MLP (horizon=0) and LSTM (horizon=30) per reading
+# ---------------------------------------------------------------------------
+
+_INSERT_PREDICTION = text(
+    """
+    INSERT INTO model_predictions (
+        vitals_reading_id, device_id, ts,
+        model_name, model_version,
+        prediction_horizon_minutes,
+        risk_score, risk_level, probabilities
+    ) VALUES (
+        :vitals_reading_id, :device_id, :ts,
+        :model_name, :model_version,
+        :prediction_horizon_minutes,
+        :risk_score, :risk_level, CAST(:probabilities AS JSONB)
+    )
+    RETURNING id
+    """
+)
+
+
+async def insert_prediction(
+    session: AsyncSession,
+    *,
+    device_id: str,
+    ts: datetime,
+    reading_id: int | None,
+    model_name: str,
+    model_version: str,
+    horizon_minutes: int,
+    risk_score: float | None,
+    risk_level: int | None,
+    probabilities: list[float] | None,
+) -> int:
+    import json as _json
+
+    params = {
+        "vitals_reading_id": reading_id,
+        "device_id": device_id,
+        "ts": ts,
+        "model_name": model_name,
+        "model_version": model_version,
+        "prediction_horizon_minutes": horizon_minutes,
+        "risk_score": risk_score,
+        "risk_level": risk_level,
+        "probabilities": _json.dumps(probabilities) if probabilities is not None else None,
+    }
+    result = await session.execute(_INSERT_PREDICTION, params)
+    new_id = result.scalar_one()
+    await session.commit()
+    return int(new_id)
