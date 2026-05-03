@@ -13,6 +13,9 @@ pydantic-settings>=2.0
 # ML (member: PyTorch track)
 torch>=2.0
 
+# Public dataset (VitalDB) helpers
+vitaldb>=1.4
+
 # Streaming (member: Kafka track)
 kafka-python>=2.0
 
