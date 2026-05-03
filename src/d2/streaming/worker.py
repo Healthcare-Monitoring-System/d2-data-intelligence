@@ -41,6 +41,7 @@ from d2.observability.metrics import (
     PROCESSING_SECONDS,
 )
 from d2.streaming.kafka_io import create_consumer, create_producer
+from prometheus_client import start_http_server
 
 # LSTM needs at least this many history entries before it can score.
 _LSTM_MIN_HISTORY = 60
@@ -127,6 +128,14 @@ def build_alert(db_row: dict[str, Any]) -> dict[str, Any]:
 def run_worker() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = get_settings()
+
+    if settings.worker_metrics_port:
+        start_http_server(settings.worker_metrics_port)
+        log.info(
+            "Prometheus metrics on http://localhost:%d/metrics",
+            settings.worker_metrics_port,
+        )
+
     consumer = create_consumer(settings)
     producer = create_producer(settings)
     session_maker = get_session_maker(settings)

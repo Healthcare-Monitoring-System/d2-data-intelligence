@@ -78,6 +78,9 @@ class Settings(BaseSettings):
             self.database_url = "postgresql+asyncpg://" + raw.removeprefix("postgres://")
         return self
 
+    # Observability — port the worker exposes Prometheus metrics on. Set to 0 to disable.
+    worker_metrics_port: int = 8001
+
 
 @lru_cache
 def get_settings() -> Settings:
