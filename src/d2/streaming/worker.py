@@ -39,6 +39,8 @@ from d2.observability.metrics import (
 )
 from d2.streaming.kafka_io import create_consumer, create_producer
 
+from prometheus_client import start_http_server
+
 log = logging.getLogger(__name__)
 
 # Per-device history for the 1h feature window. 4000 ≈ 67 minutes at 1Hz with headroom.
@@ -128,6 +130,10 @@ def run_worker() -> None:
     history: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=_HISTORY_MAXLEN))
 
     model = _try_load_model(settings)
+
+    print("Starting Prometheus metrics server...")
+    start_http_server(8001)
+    print("🚀 Prometheus metrics server running on port 8001")
 
     # One persistent event loop for the whole worker lifetime: asyncpg connections
     # are bound to the loop they were created on, so repeated asyncio.run() would
