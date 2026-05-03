@@ -16,10 +16,11 @@ import logging
 import socket
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
+from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
 from d2.api.routes import health, vitals, vitals_routes, patients, alerts, devices, reports
 from d2.config import database_hostname, get_settings
@@ -61,6 +62,7 @@ def create_app() -> FastAPI:
     ) -> JSONResponse:
         log.warning("Database connection failed (%s): %s", label, exc)
         return JSONResponse(status_code=503, content=_DB_UNREACHABLE_BODY)
+        
 
     @app.exception_handler(OperationalError)
     async def _db_sa_error(request: Request, exc: OperationalError) -> JSONResponse:
@@ -76,6 +78,11 @@ def create_app() -> FastAPI:
     async def _db_refused(request: Request, exc: ConnectionRefusedError) -> JSONResponse:
         """Nothing listening on host:port (wrong port, DB down, firewall)."""
         return _db_unreachable_response(request, "refused", exc)
+    
+    @app.get("/metrics")
+    def metrics():
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
 
     app.include_router(health.router, tags=["health"])
     app.include_router(vitals.router, prefix="/v1", tags=["vitals"])
