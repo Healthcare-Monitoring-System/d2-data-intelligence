@@ -353,13 +353,79 @@ git commit -m "Configure Argo CD application repo"
 git push origin main
 ```
 
-If your repo is private, connect the repo in Argo CD first:
+If this GitHub repo is public, you do not need to add repo credentials to Argo CD.
+The `repoURL` in `infra/argocd/d2-application.yaml` is enough for Argo CD to read it.
+Skip to Step 9.
+
+If your repo is private, do not use a personal GitHub token for shared infrastructure.
+Use one of these instead:
+
+- A read-only GitHub deploy key for this repository.
+- A dedicated machine/service GitHub account with a fine-grained, read-only token.
+- A GitHub App installation managed by the organization.
+
+For a read-only deploy key, generate a key on the Droplet:
 
 ```bash
-argocd repo add https://github.com/Healthcare-Monitoring-System/d2-data-intelligence.git --username YOUR_USERNAME --password YOUR_GITHUB_TOKEN
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+ssh-keygen -t ed25519 -C "argocd-d2-data-intelligence" -f ~/.ssh/argocd_d2_data_intelligence -N ""
+ls -l ~/.ssh/argocd_d2_data_intelligence ~/.ssh/argocd_d2_data_intelligence.pub
+cat ~/.ssh/argocd_d2_data_intelligence.pub
 ```
 
-You need the `argocd` CLI for that command. For first setup, it may be easier to use a public repo or configure the private repo from the Argo CD UI.
+Then add the public key in GitHub:
+
+```text
+GitHub repo -> Settings -> Deploy keys -> Add deploy key
+```
+
+Paste the `.pub` key output. Leave write access disabled.
+
+Install the Argo CD CLI on the Droplet if it is not already available:
+
+```bash
+curl -sSL -o argocd-linux-amd64 https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+sudo install -m 555 argocd-linux-amd64 /usr/local/bin/argocd
+rm argocd-linux-amd64
+argocd version --client
+```
+
+Open a second SSH session to the Droplet and keep this port-forward running:
+
+```bash
+kubectl port-forward svc/argocd-server -n argocd 8080:443 --address 127.0.0.1
+```
+
+Then, in your original SSH session, log in to Argo CD:
+
+```bash
+ARGOCD_ADMIN_PASSWORD=$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d)
+argocd login 127.0.0.1:8080 --username admin --password "$ARGOCD_ADMIN_PASSWORD" --insecure
+```
+
+If port `8080` is already being used, use `8081:443` in the port-forward command and `127.0.0.1:8081` in the login command.
+
+Then connect the private repo to Argo CD with the deploy key:
+
+```bash
+ls -l ~/.ssh/argocd_d2_data_intelligence
+argocd repo add git@github.com:Healthcare-Monitoring-System/d2-data-intelligence.git --ssh-private-key-path ~/.ssh/argocd_d2_data_intelligence
+```
+
+For private repos, set `repoURL` in `infra/argocd/d2-application.yaml` to the same SSH URL:
+
+```yaml
+repoURL: git@github.com:Healthcare-Monitoring-System/d2-data-intelligence.git
+```
+
+If your organization prefers HTTPS tokens, use a dedicated service account or fine-grained token, not your personal account:
+
+```bash
+argocd repo add https://github.com/Healthcare-Monitoring-System/d2-data-intelligence.git --username SERVICE_ACCOUNT_USERNAME --password SERVICE_ACCOUNT_TOKEN
+```
+
+For first setup, it may be easier to use a public repo or configure the private repo from the Argo CD UI.
 
 ## Step 9: Apply The Argo CD Application
 
@@ -377,12 +443,58 @@ Check Argo CD Application:
 kubectl get applications -n argocd
 ```
 
+If the sync status is `Unknown`, check the Argo CD condition message:
+
+```bash
+kubectl describe application d2-data-intelligence -n argocd
+kubectl get application d2-data-intelligence -n argocd -o jsonpath="{range .status.conditions[*]}{.type}{': '}{.message}{'\n'}{end}"
+```
+
+Common causes:
+
+- Private repo without Argo CD repo credentials.
+- Wrong `repoURL`, branch, or `path` in `infra/argocd/d2-application.yaml`.
+- Argo CD is still reconciling the Application.
+
+If the message says `authentication required: Repository not found`, the repo is private or Argo CD cannot access it.
+Add the deploy key credentials first, then patch the existing Application to use the same SSH URL:
+
+```bash
+argocd repo add git@github.com:Healthcare-Monitoring-System/d2-data-intelligence.git --ssh-private-key-path ~/.ssh/argocd_d2_data_intelligence
+kubectl patch application d2-data-intelligence -n argocd --type merge -p '{"spec":{"source":{"repoURL":"git@github.com:Healthcare-Monitoring-System/d2-data-intelligence.git"}}}'
+argocd app sync d2-data-intelligence
+```
+
+If the repo is public and the condition does not show an error, force a refresh and sync:
+
+```bash
+argocd app get d2-data-intelligence
+argocd app sync d2-data-intelligence
+```
+
 Check D2 resources:
 
 ```bash
 kubectl get all -n d2
 kubectl get pvc -n d2
 ```
+
+If Argo CD is `Synced` but `Progressing`, inspect the resources that are not ready yet:
+
+```bash
+kubectl get pods -n d2 --request-timeout=10s
+kubectl describe pod -n d2 -l app=d2-api --request-timeout=10s
+kubectl logs -n d2 deploy/d2-api --tail=100 --request-timeout=10s
+kubectl logs -n d2 job/d2-migrate --tail=100 --request-timeout=10s
+```
+
+Run these one at a time. If a command appears stuck, press `Ctrl+C` and rerun it with the timeout form above.
+
+Common first-run causes:
+
+- The migration job is still running.
+- The API readiness probe at `/ready` is waiting for database checks to pass.
+- The latest image is still pulling or starting.
 
 ## Step 10: Run Migration Job
 

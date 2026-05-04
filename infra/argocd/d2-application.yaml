@@ -6,7 +6,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/Healthcare-Monitoring-System/d2-data-intelligence.git
+    repoURL: git@github.com:Healthcare-Monitoring-System/d2-data-intelligence.git
     targetRevision: main
     path: infra/k8s/base
   destination:
