@@ -15,39 +15,47 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
-_INSERT_READING = text(
-    """
-    INSERT INTO vitals_readings (
-        device_id, ts, pulse, blood_oxygen, temperature,
-        is_falling, is_moving, contact_ok,
-        hr_status, spo2_status, temp_status, overall_status,
-        risk_score, model_version
-    ) VALUES (
-        :device_id, :ts, :pulse, :blood_oxygen, :temperature,
-        :is_falling, :is_moving, :contact_ok,
-        :hr_status, :spo2_status, :temp_status, :overall_status,
-        :risk_score, :model_version
-    )
-    RETURNING id
-    """
+_UPSERT_DEVICE = text(
+    "INSERT INTO devices (device_id) VALUES (:device_id) ON CONFLICT (device_id) DO NOTHING"
 )
 
 _INSERT_ALERT = text(
     """
-    INSERT INTO alerts (device_id, patient_id, ts, severity, reason, payload)
-    VALUES (:device_id, :patient_id, :ts, :severity, :reason, CAST(:payload AS JSONB))
+    INSERT INTO alerts (
+        device_id, patient_id, ts,
+        pulse, blood_oxygen, temperature,
+        is_falling, is_moving,
+        hr_status, spo2_status, temp_status,
+        reason
+    ) VALUES (
+        :device_id, :patient_id, :ts,
+        :pulse, :blood_oxygen, :temperature,
+        :is_falling, :is_moving,
+        CAST(:hr_status AS vital_status), CAST(:spo2_status AS vital_status), CAST(:temp_status AS vital_status),
+        :reason
+    )
     RETURNING id
     """
 )
 
 _LATEST_FOR_DEVICE = text(
     """
-    SELECT device_id, ts, pulse, blood_oxygen, temperature,
-           is_falling, is_moving, contact_ok,
-           hr_status, spo2_status, temp_status, overall_status,
+    SELECT device_id, ts,
+           NULL::INTEGER  AS pulse,
+           NULL::REAL     AS blood_oxygen,
+           NULL::REAL     AS temperature,
+           FALSE          AS is_falling,
+           FALSE          AS is_moving,
+           FALSE          AS contact_ok,
+           NULL::TEXT     AS hr_status,
+           NULL::TEXT     AS spo2_status,
+           NULL::TEXT     AS temp_status,
+           CASE WHEN risk_level = 2 THEN 'critical'
+                WHEN risk_level = 1 THEN 'warning'
+                ELSE 'normal' END AS overall_status,
            risk_score, model_version
-    FROM vitals_readings
-    WHERE device_id = :device_id
+    FROM model_predictions
+    WHERE device_id = :device_id AND prediction_horizon_minutes = 0
     ORDER BY ts DESC
     LIMIT 1
     """
@@ -55,12 +63,22 @@ _LATEST_FOR_DEVICE = text(
 
 _HISTORY = text(
     """
-    SELECT device_id, ts, pulse, blood_oxygen, temperature,
-           is_falling, is_moving, contact_ok,
-           hr_status, spo2_status, temp_status, overall_status,
+    SELECT device_id, ts,
+           NULL::INTEGER  AS pulse,
+           NULL::REAL     AS blood_oxygen,
+           NULL::REAL     AS temperature,
+           FALSE          AS is_falling,
+           FALSE          AS is_moving,
+           FALSE          AS contact_ok,
+           NULL::TEXT     AS hr_status,
+           NULL::TEXT     AS spo2_status,
+           NULL::TEXT     AS temp_status,
+           CASE WHEN risk_level = 2 THEN 'critical'
+                WHEN risk_level = 1 THEN 'warning'
+                ELSE 'normal' END AS overall_status,
            risk_score, model_version
-    FROM vitals_readings
-    WHERE device_id = :device_id AND ts >= :since
+    FROM model_predictions
+    WHERE device_id = :device_id AND ts >= :since AND prediction_horizon_minutes = 0
     ORDER BY ts DESC
     LIMIT :limit
     """
@@ -69,31 +87,43 @@ _HISTORY = text(
 _DASHBOARD_SUMMARY = text(
     """
     WITH latest AS (
-        SELECT DISTINCT ON (device_id) device_id, overall_status
-        FROM vitals_readings
-        WHERE ts >= :since
+        SELECT DISTINCT ON (device_id) device_id, risk_level
+        FROM model_predictions
+        WHERE ts >= :since AND prediction_horizon_minutes = 0
         ORDER BY device_id, ts DESC
     )
-    SELECT overall_status, COUNT(*) AS n
+    SELECT
+        CASE WHEN risk_level = 2 THEN 'critical'
+             WHEN risk_level = 1 THEN 'warning'
+             ELSE 'normal' END AS overall_status,
+        COUNT(*) AS n
     FROM latest
-    GROUP BY overall_status
+    GROUP BY 1
     """
 )
 
 _LIST_DEVICES = text(
     """
-    SELECT device_id,
-           MAX(ts) AS last_seen,
-           COUNT(*) AS reading_count
-    FROM vitals_readings
-    GROUP BY device_id
-    ORDER BY last_seen DESC
+    SELECT d.device_id,
+           MAX(p.ts)   AS last_seen,
+           COUNT(p.id) AS reading_count
+    FROM devices d
+    LEFT JOIN model_predictions p
+           ON p.device_id = d.device_id AND p.prediction_horizon_minutes = 0
+    GROUP BY d.device_id
+    ORDER BY last_seen DESC NULLS LAST
     """
 )
 
 _LIST_ALERTS = text(
     """
-    SELECT a.id, a.device_id, a.patient_id, a.ts, a.severity, a.reason, a.payload, a.acknowledged,
+    SELECT a.id, a.device_id, a.patient_id, a.ts,
+           CASE WHEN a.hr_status = 'critical' OR a.spo2_status = 'critical' OR a.temp_status = 'critical'
+                THEN 'critical'
+                WHEN a.hr_status = 'warning'  OR a.spo2_status = 'warning'  OR a.temp_status = 'warning'
+                THEN 'warning'
+                ELSE 'warning' END AS severity,
+           a.reason, a.acknowledged,
            p.full_name AS patient_full_name
     FROM alerts a
     LEFT JOIN patients p ON p.id = a.patient_id
@@ -104,20 +134,26 @@ _LIST_ALERTS = text(
 )
 
 
-async def insert_reading(session: AsyncSession, row: dict[str, Any]) -> int:
-    result = await session.execute(_INSERT_READING, row)
-    new_id = result.scalar_one()
+async def upsert_device(session: AsyncSession, device_id: str) -> None:
+    """Auto-register a device seen in the Kafka stream (no-op if already present)."""
+    await session.execute(_UPSERT_DEVICE, {"device_id": device_id})
     await session.commit()
-    return int(new_id)
 
 
 async def insert_alert(session: AsyncSession, alert: dict[str, Any]) -> int:
-    import json
-
     params = {
-        **alert,
+        "device_id": alert["device_id"],
         "patient_id": alert.get("patient_id"),
-        "payload": json.dumps(alert.get("payload") or {}, default=str),
+        "ts": alert["ts"],
+        "pulse": alert.get("pulse"),
+        "blood_oxygen": alert.get("blood_oxygen"),
+        "temperature": alert.get("temperature"),
+        "is_falling": bool(alert.get("is_falling")),
+        "is_moving": bool(alert.get("is_moving")),
+        "hr_status": alert.get("hr_status"),
+        "spo2_status": alert.get("spo2_status"),
+        "temp_status": alert.get("temp_status"),
+        "reason": alert.get("reason") or "threshold_breach",
     }
     result = await session.execute(_INSERT_ALERT, params)
     new_id = result.scalar_one()
@@ -224,34 +260,40 @@ _ASSIGNED_PATIENT_FOR_DEVICE = text(
 _DEVICE_LAST_SEEN = text(
     """
     SELECT MAX(ts) AS last_seen
-    FROM vitals_readings
-    WHERE device_id = :device_id
+    FROM model_predictions
+    WHERE device_id = :device_id AND prediction_horizon_minutes = 0
     """
 )
 
 _VITALS_FOR_PATIENT = text(
     """
-    SELECT v.device_id, v.ts, v.pulse, v.blood_oxygen, v.temperature, v.overall_status
-    FROM vitals_readings v
-    WHERE (
-        v.patient_id = :patient_id
-        OR EXISTS (
-            SELECT 1 FROM patient_device_assignments pda
-            WHERE pda.patient_id = :patient_id
-              AND pda.valid_to IS NULL
-              AND pda.device_id = v.device_id
-        )
+    SELECT p.device_id, p.ts,
+           NULL::REAL AS pulse, NULL::REAL AS blood_oxygen, NULL::REAL AS temperature,
+           CASE WHEN p.risk_level = 2 THEN 'critical'
+                WHEN p.risk_level = 1 THEN 'warning'
+                ELSE 'normal' END AS overall_status
+    FROM model_predictions p
+    WHERE p.device_id IN (
+        SELECT pda.device_id FROM patient_device_assignments pda
+        WHERE pda.patient_id = :patient_id AND pda.valid_to IS NULL
     )
-      AND (:since IS NULL OR v.ts >= :since)
-      AND (:until IS NULL OR v.ts < :until)
-    ORDER BY v.ts DESC
+      AND (:since IS NULL OR p.ts >= :since)
+      AND (:until IS NULL OR p.ts < :until)
+      AND p.prediction_horizon_minutes = 0
+    ORDER BY p.ts DESC
     LIMIT :limit
     """
 )
 
 _LIST_ALERTS_LIVE = text(
     """
-    SELECT a.id, a.device_id, a.patient_id, a.ts, a.severity, a.reason, a.payload, a.acknowledged,
+    SELECT a.id, a.device_id, a.patient_id, a.ts,
+           CASE WHEN a.hr_status = 'critical' OR a.spo2_status = 'critical' OR a.temp_status = 'critical'
+                THEN 'critical'
+                WHEN a.hr_status = 'warning'  OR a.spo2_status = 'warning'  OR a.temp_status = 'warning'
+                THEN 'warning'
+                ELSE 'warning' END AS severity,
+           a.reason, a.acknowledged,
            p.full_name AS patient_full_name
     FROM alerts a
     LEFT JOIN patients p ON p.id = a.patient_id
@@ -299,9 +341,13 @@ async def fetch_latest_overall_from_devices(
         return ("normal", None)
     stmt = text(
         """
-        SELECT overall_status, ts
-        FROM vitals_readings
+        SELECT CASE WHEN risk_level = 2 THEN 'critical'
+                    WHEN risk_level = 1 THEN 'warning'
+                    ELSE 'normal' END AS overall_status,
+               ts
+        FROM model_predictions
         WHERE device_id = ANY(CAST(:dev_ids AS text[]))
+          AND prediction_horizon_minutes = 0
         ORDER BY ts DESC
         LIMIT 1
         """
@@ -336,7 +382,7 @@ async def fetch_patient_by_id(session: AsyncSession, patient_id: int) -> dict[st
 _DISTINCT_VITALS_DEVICES = text(
     """
     SELECT DISTINCT device_id
-    FROM vitals_readings
+    FROM devices
     ORDER BY device_id
     """
 )
@@ -400,12 +446,12 @@ async def acknowledge_alert(session: AsyncSession, alert_id: int) -> bool:
 _INSERT_PREDICTION = text(
     """
     INSERT INTO model_predictions (
-        vitals_reading_id, device_id, ts,
+        device_id, ts,
         model_name, model_version,
         prediction_horizon_minutes,
         risk_score, risk_level, probabilities
     ) VALUES (
-        :vitals_reading_id, :device_id, :ts,
+        :device_id, :ts,
         :model_name, :model_version,
         :prediction_horizon_minutes,
         :risk_score, :risk_level, CAST(:probabilities AS JSONB)
@@ -431,7 +477,6 @@ async def insert_prediction(
     import json as _json
 
     params = {
-        "vitals_reading_id": reading_id,
         "device_id": device_id,
         "ts": ts,
         "model_name": model_name,

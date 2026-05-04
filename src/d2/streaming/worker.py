@@ -9,6 +9,7 @@ Live path:
        -> d2.features.vitals_window.build_feature_row
        -> d2.models.inference.score_window  (graceful fallback: threshold-only)
        -> d2.db.repository.insert_reading
+       -> optional InfluxDB point (measurement ``vitals``) when INFLUX_URL + INFLUX_TOKEN set
        -> Kafka topic `vitals.scored`
        -> if overall_status == "critical": insert_alert + publish to `alerts`
 
@@ -31,6 +32,7 @@ from kafka.errors import CommitFailedError
 from d2.config import Settings, get_settings
 from d2.db.connection import get_session_maker
 from d2.db import repository
+from d2.influx import VitalsInfluxWriter, maybe_vitals_influx_writer
 from d2.features.vitals_window import build_feature_row
 from d2.models import inference
 from d2.models.inference import LoadedModel
@@ -119,9 +121,15 @@ def build_alert(db_row: dict[str, Any]) -> dict[str, Any]:
         "device_id": db_row["device_id"],
         "patient_id": db_row.get("patient_id"),
         "ts": db_row["ts"],
-        "severity": db_row.get("overall_status") or "warning",
+        "pulse": db_row.get("pulse"),
+        "blood_oxygen": db_row.get("blood_oxygen"),
+        "temperature": db_row.get("temperature"),
+        "is_falling": bool(db_row.get("is_falling")),
+        "is_moving": bool(db_row.get("is_moving")),
+        "hr_status": db_row.get("hr_status"),
+        "spo2_status": db_row.get("spo2_status"),
+        "temp_status": db_row.get("temp_status"),
         "reason": "; ".join(triggers) or "threshold_breach",
-        "payload": db_row,
     }
 
 
@@ -139,6 +147,7 @@ def run_worker() -> None:
     consumer = create_consumer(settings)
     producer = create_producer(settings)
     session_maker = get_session_maker(settings)
+    influx_writer: VitalsInfluxWriter | None = maybe_vitals_influx_writer(settings)
 
     history: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=_HISTORY_MAXLEN))
 
@@ -168,7 +177,17 @@ def run_worker() -> None:
                 break
             t0 = time.perf_counter()
             try:
-                _process_one(msg, history, model, settings, session_maker, producer, loop, lstm_model=lstm_model)
+                _process_one(
+                    msg,
+                    history,
+                    model,
+                    settings,
+                    session_maker,
+                    producer,
+                    loop,
+                    influx_writer,
+                    lstm_model=lstm_model,
+                )
                 MESSAGES_PROCESSED.labels(topic=settings.kafka_topic_vitals_raw).inc()
                 try:
                     consumer.commit()
@@ -200,6 +219,11 @@ def run_worker() -> None:
         finally:
             producer.close()
             consumer.close()
+            if influx_writer is not None:
+                try:
+                    influx_writer.close()
+                except Exception:
+                    log.exception("InfluxDB client close failed")
             try:
                 loop.run_until_complete(_dispose())
             finally:
@@ -214,6 +238,7 @@ def _process_one(
     session_maker: Any,
     producer: Any,
     loop: asyncio.AbstractEventLoop,
+    influx_writer: VitalsInfluxWriter | None,
     *,
     lstm_model: Any = None,
 ) -> None:
@@ -233,7 +258,13 @@ def _process_one(
 
     db_row = to_db_row(row, features, score, settings.model_version)
 
-    reading_id: int = loop.run_until_complete(_persist_reading(session_maker, db_row))
+    # Auto-register device on first sight (alerts table has FK to devices).
+    loop.run_until_complete(_upsert_device(session_maker, row["device_id"]))
+
+    # vitals_readings table removed — raw readings live in InfluxDB only.
+    # Write to InfluxDB immediately; reading_id is not needed for predictions.
+    if influx_writer is not None:
+        influx_writer.write(db_row)
 
     # Persist MLP prediction in model_predictions table (horizon = 0 min = current risk).
     if score:
@@ -242,7 +273,7 @@ def _process_one(
                 session_maker,
                 device_id=row["device_id"],
                 ts=row["ts"],
-                reading_id=reading_id,
+                reading_id=None,
                 model_name="mlp_risk",
                 model_version=settings.model_version,
                 horizon_minutes=0,
@@ -263,7 +294,7 @@ def _process_one(
                         session_maker,
                         device_id=row["device_id"],
                         ts=row["ts"],
-                        reading_id=reading_id,
+                        reading_id=None,
                         model_name="lstm_risk",
                         model_version=settings.model_version,
                         horizon_minutes=lstm_model.horizon_min,
@@ -292,7 +323,15 @@ def _process_one(
             key=row["device_id"].encode("utf-8"),
             value=alert,
         )
-        ALERTS_EMITTED.labels(severity=alert["severity"]).inc()
+        _severity = "critical" if "critical" in (
+            alert.get("hr_status"), alert.get("spo2_status"), alert.get("temp_status")
+        ) else "warning"
+        ALERTS_EMITTED.labels(severity=_severity).inc()
+
+
+async def _upsert_device(session_maker: Any, device_id: str) -> None:
+    async with session_maker() as session:
+        await repository.upsert_device(session, device_id)
 
 
 async def _persist_reading(session_maker: Any, db_row: dict[str, Any]) -> int:
