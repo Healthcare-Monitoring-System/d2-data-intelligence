@@ -1,17 +1,15 @@
 # Database migrations
 
-**What to do here**
+**Runner:** `python -m d2.db.migrations.run` (or Docker **`migrate`** service). It executes every `*.sql` file in this folder in **lexicographic order**.
 
-- Add versioned migration files (Alembic, Flyway, or plain SQL with numeric prefixes).
-- The initial schema (`0001_init.sql`) defines patients/devices/doctors, vitals ingestion,
-  alerts, prediction storage, and model run lineage — see comments in that file.
-  - Raw vital rows → `vitals_readings`; optional linkage via `patient_id`
-  - Model outputs → `model_predictions` (+ `risk_score` on vitals_row)
-- **Never** edit applied migrations in place — add a new migration to change schema.
+**`0001_init.sql` (current)**
 
-Apply to **Supabase** or any Postgres:
+- **Destructive on every run:** drops the D2 tables and enum types it owns (plus legacy names like `vitals_readings`, `doctors`, `alert_notifications`) and recreates the greenfield schema. **All data in those objects is removed** each time migrate runs.
+- Use for **local Docker** / disposable dev DBs. **Do not** point this at production with live data unless you intend a full reset.
 
-- **`python -m d2.db.migrations.run`** with **`DATABASE_URL`** and sync driver access in `.env`, or
-- Paste / run **`0001_init.sql`** in **Supabase → SQL Editor** (matches `CREATE TABLE IF NOT EXISTS`).
+**Adding changes**
 
-Coordinate table/column names with `docs/INTEGRATION_D3.md` and D3’s expected REST responses.
+- Prefer a new file **`0002_*.sql`** for incremental changes once you need to preserve data.
+- Coordinate with `BACKEND_DATABASE_CONTRACT.md` / D3 and with `src/d2/db/repository.py`.
+
+Apply with **`DATABASE_URL`** set in repo-root **`.env`**.

@@ -2,8 +2,9 @@
 Tiny SQL migration runner.
 
 Runs every `*.sql` file in this directory in lexicographic order against the
-configured `DATABASE_URL`. Idempotent: each migration uses `CREATE ... IF NOT
-EXISTS` so re-running is safe. Promote to Alembic if the schema starts churning.
+configured `DATABASE_URL`. The current `0001_init.sql` is **destructive**
+(drops then creates); safe to re-run only when that wipe is acceptable. Promote
+to Alembic if you need incremental, non-wiping migrations.
 
 Usage:
     python -m d2.db.migrations.run

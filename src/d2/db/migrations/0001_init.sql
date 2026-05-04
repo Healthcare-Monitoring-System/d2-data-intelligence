@@ -1,264 +1,232 @@
--- D2 full initial schema — single bootstrap script for Postgres / Supabase.
+-- =============================================================================
+-- Greenfield schema — PostgreSQL 14+ (TIMESTAMPTZ, IDENTITY).
+-- Postgres only (no vitals_readings — time series live in InfluxDB).
 --
--- Domain: organizations, patients, doctors, devices, assignments, care team,
--- consents, clinician notes, audit trail, vitals, alerts (with optional patient link),
--- alert notification log, model_predictions, model_runs.
--- Auth (passwords / sessions) omitted — bind doctors via external_identity_sub when ready.
---
--- Field rules (D1 ingest):
---   * pulse = 0        -> no finger contact (stored as 0; contact_ok flips false)
---   * blood_oxygen = 0 -> no finger contact
---   * temperature ~33  -> probe off body / ambient reading
---   * accel/gyro       -> NOT persisted; covered by is_falling / is_moving
+-- DESTRUCTIVE: each run drops the tables/types listed below (plus legacy D2
+-- names) and recreates them. All data in those objects is lost. Intended for
+-- local Docker / empty dev databases — not for production with live data.
+-- =============================================================================
 
 -- ---------------------------------------------------------------------------
--- organizations (hospital / clinic / unit)
+-- Tear down — children first (FK-safe), then enum types
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS organizations (
+DROP TABLE IF EXISTS alert_notifications CASCADE;
+DROP TABLE IF EXISTS assign_req CASCADE;
+DROP TABLE IF EXISTS audit_events CASCADE;
+DROP TABLE IF EXISTS clinician_notes CASCADE;
+DROP TABLE IF EXISTS model_predictions CASCADE;
+DROP TABLE IF EXISTS model_runs CASCADE;
+DROP TABLE IF EXISTS alerts CASCADE;
+DROP TABLE IF EXISTS care_team CASCADE;
+DROP TABLE IF EXISTS patient_device_assignments CASCADE;
+DROP TABLE IF EXISTS patient_consents CASCADE;
+DROP TABLE IF EXISTS vitals_readings CASCADE;
+DROP TABLE IF EXISTS doctor CASCADE;
+DROP TABLE IF EXISTS doctors CASCADE;
+DROP TABLE IF EXISTS patients CASCADE;
+DROP TABLE IF EXISTS users CASCADE;
+DROP TABLE IF EXISTS devices CASCADE;
+DROP TABLE IF EXISTS organizations CASCADE;
+
+DROP TYPE IF EXISTS assign_request_status CASCADE;
+DROP TYPE IF EXISTS audit_action_category CASCADE;
+DROP TYPE IF EXISTS care_relationship CASCADE;
+DROP TYPE IF EXISTS connection_status_enum CASCADE;
+DROP TYPE IF EXISTS device_type_enum CASCADE;
+DROP TYPE IF EXISTS gender_enum CASCADE;
+DROP TYPE IF EXISTS vital_status CASCADE;
+DROP TYPE IF EXISTS user_role CASCADE;
+
+-- ---------------------------------------------------------------------------
+-- ENUM types
+-- ---------------------------------------------------------------------------
+CREATE TYPE user_role AS ENUM ('doctor', 'patient', 'admin', 'h_admin');
+
+CREATE TYPE vital_status AS ENUM ('normal', 'warning', 'critical');
+
+CREATE TYPE care_relationship AS ENUM ('primary', 'consulting', 'covering');
+
+CREATE TYPE device_type_enum AS ENUM ('multi_sensor', 'other');
+
+CREATE TYPE connection_status_enum AS ENUM ('connected', 'disconnected');
+
+CREATE TYPE gender_enum AS ENUM ('male', 'female');
+
+CREATE TYPE assign_request_status AS ENUM ('pending', 'approved', 'rejected');
+
+CREATE TYPE audit_action_category AS ENUM (
+    'login',
+    'logout',
+    'read_phi',
+    'write_phi',
+    'config_change',
+    'alert_ack',
+    'other'
+);
+
+-- ---------------------------------------------------------------------------
+-- organizations
+-- ---------------------------------------------------------------------------
+CREATE TABLE organizations (
     id          BIGSERIAL PRIMARY KEY,
     name        TEXT NOT NULL,
-    slug        TEXT UNIQUE,
-    meta        JSONB NOT NULL DEFAULT '{}'::JSONB,
+    address     TEXT,
+    phone       TEXT,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS ix_organizations_slug ON organizations (slug);
-
 -- ---------------------------------------------------------------------------
--- patients
+-- users (login / profile)
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS patients (
-    id               BIGSERIAL PRIMARY KEY,
+CREATE TABLE users (
+    id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    email            TEXT NOT NULL UNIQUE,
+    first_name       TEXT NOT NULL,
+    last_name        TEXT NOT NULL,
+    role             user_role NOT NULL,
+    avatar_url       TEXT,
     organization_id  BIGINT REFERENCES organizations (id) ON DELETE SET NULL,
-    full_name        TEXT,
-    date_of_birth    DATE,
-    gender           TEXT,
-    notes            TEXT,
+    birth_day        DATE,
+    contact_no       TEXT,
+    gender             gender_enum,
+    is_online          BOOLEAN NOT NULL DEFAULT FALSE,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS ix_patients_org ON patients (organization_id);
-CREATE INDEX IF NOT EXISTS ix_patients_created_at ON patients (created_at DESC);
+CREATE INDEX ix_users_org ON users (organization_id);
+CREATE INDEX ix_users_role ON users (role);
 
 -- ---------------------------------------------------------------------------
--- doctors / clinical staff
--- external_identity_sub: OIDC subject / Supabase Auth user id — filled by auth team
+-- doctor — clinical profile row
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS doctors (
-    id                    BIGSERIAL PRIMARY KEY,
-    organization_id       BIGINT REFERENCES organizations (id) ON DELETE SET NULL,
-    email                 TEXT UNIQUE,
-    display_name          TEXT NOT NULL,
-    role                  TEXT DEFAULT 'doctor',
-    active                BOOLEAN NOT NULL DEFAULT TRUE,
-    external_identity_sub TEXT UNIQUE,
-    created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+CREATE TABLE doctor (
+    doctor_id        BIGSERIAL PRIMARY KEY,
+    organization_id  BIGINT REFERENCES organizations (id) ON DELETE SET NULL,
+    user_id          BIGINT NOT NULL UNIQUE REFERENCES users (id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS ix_doctors_org ON doctors (organization_id);
-CREATE INDEX IF NOT EXISTS ix_doctors_active ON doctors (active) WHERE active = TRUE;
-CREATE INDEX IF NOT EXISTS ix_doctors_external_sub ON doctors (external_identity_sub)
-    WHERE external_identity_sub IS NOT NULL;
+CREATE INDEX ix_doctor_org ON doctor (organization_id);
 
 -- ---------------------------------------------------------------------------
--- devices — device_id strings must align with vitals_readings.device_id
+-- patients
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS devices (
-    device_id        TEXT PRIMARY KEY,
-    label            TEXT,
-    hardware_model   TEXT,
-    firmware_version TEXT,
-    registered_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    meta             JSONB NOT NULL DEFAULT '{}'::JSONB,
-    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+CREATE TABLE patients (
+    id               BIGSERIAL PRIMARY KEY,
+    organization_id  BIGINT REFERENCES organizations (id) ON DELETE SET NULL,
+    user_id          BIGINT UNIQUE REFERENCES users (id) ON DELETE SET NULL,
+    admitted_at      TIMESTAMPTZ,
+    discharged_at    TIMESTAMPTZ,
+    risk_score       REAL,
+    overall_status   vital_status,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_patients_admit_discharge CHECK (
+        discharged_at IS NULL
+        OR admitted_at IS NULL
+        OR discharged_at >= admitted_at
+    )
+);
+
+CREATE INDEX ix_patients_org ON patients (organization_id);
+CREATE INDEX ix_patients_user ON patients (user_id) WHERE user_id IS NOT NULL;
+
+-- ---------------------------------------------------------------------------
+-- devices — TEXT device_id matches Kafka / gateways (Influx tags)
+-- ---------------------------------------------------------------------------
+CREATE TABLE devices (
+    device_id         TEXT PRIMARY KEY,
+    label             TEXT,
+    hardware_model    TEXT,
+    firmware_version  TEXT,
+    registered_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    meta              JSONB NOT NULL DEFAULT '{}'::jsonb,
+    battery_level     SMALLINT CHECK (battery_level IS NULL OR (battery_level >= 0 AND battery_level <= 100)),
+    device_type       device_type_enum NOT NULL DEFAULT 'multi_sensor',
+    connection_status connection_status_enum NOT NULL DEFAULT 'disconnected'
 );
 
 -- ---------------------------------------------------------------------------
--- patient <-> device over time (valid_to IS NULL = current assignment)
+-- patient_device_assignments
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS patient_device_assignments (
-    id              BIGSERIAL PRIMARY KEY,
-    patient_id      BIGINT NOT NULL REFERENCES patients (id) ON DELETE CASCADE,
-    device_id       TEXT NOT NULL REFERENCES devices (device_id) ON DELETE CASCADE,
-    valid_from      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    valid_to        TIMESTAMPTZ,
-    CONSTRAINT chk_assignment_window CHECK (valid_to IS NULL OR valid_to > valid_from)
+CREATE TABLE patient_device_assignments (
+    id          BIGSERIAL PRIMARY KEY,
+    patient_id  BIGINT NOT NULL REFERENCES patients (id) ON DELETE CASCADE,
+    device_id   TEXT NOT NULL REFERENCES devices (device_id) ON DELETE CASCADE,
+    valid_from  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    valid_to    TIMESTAMPTZ,
+    CONSTRAINT chk_pda_window CHECK (valid_to IS NULL OR valid_to > valid_from)
 );
 
-CREATE INDEX IF NOT EXISTS ix_pda_patient_valid ON patient_device_assignments (
-    patient_id, valid_from DESC
-);
-CREATE INDEX IF NOT EXISTS ix_pda_device_valid ON patient_device_assignments (
-    device_id, valid_from DESC
-);
-CREATE INDEX IF NOT EXISTS ix_pda_current_device ON patient_device_assignments (device_id)
-    WHERE valid_to IS NULL;
+CREATE INDEX ix_pda_patient ON patient_device_assignments (patient_id, valid_from DESC);
+CREATE INDEX ix_pda_device ON patient_device_assignments (device_id, valid_from DESC);
 
 -- ---------------------------------------------------------------------------
--- doctor <-> patient access
+-- care_team
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS care_team (
-    id           BIGSERIAL PRIMARY KEY,
-    doctor_id    BIGINT NOT NULL REFERENCES doctors (id) ON DELETE CASCADE,
-    patient_id   BIGINT NOT NULL REFERENCES patients (id) ON DELETE CASCADE,
-    relationship TEXT NOT NULL DEFAULT 'primary',
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+CREATE TABLE care_team (
+    id             BIGSERIAL PRIMARY KEY,
+    patient_id     BIGINT NOT NULL REFERENCES patients (id) ON DELETE CASCADE,
+    doctor_id      BIGINT NOT NULL REFERENCES doctor (doctor_id) ON DELETE CASCADE,
+    relationship   care_relationship NOT NULL DEFAULT 'primary',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (doctor_id, patient_id)
 );
 
-CREATE INDEX IF NOT EXISTS ix_care_team_patient ON care_team (patient_id);
-CREATE INDEX IF NOT EXISTS ix_care_team_doctor ON care_team (doctor_id);
+CREATE INDEX ix_care_team_patient ON care_team (patient_id);
+CREATE INDEX ix_care_team_doctor ON care_team (doctor_id);
 
 -- ---------------------------------------------------------------------------
--- patient_consents — e.g. monitoring, data sharing (no legal text stored here)
+-- alerts — snapshot at alert time (no vitals_readings in Postgres)
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS patient_consents (
-    id            BIGSERIAL PRIMARY KEY,
-    patient_id    BIGINT NOT NULL REFERENCES patients (id) ON DELETE CASCADE,
-    consent_type  TEXT NOT NULL,
-    status        TEXT NOT NULL DEFAULT 'active',
-    recorded_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    revoked_at    TIMESTAMPTZ,
-    details       JSONB NOT NULL DEFAULT '{}'::JSONB,
-    CONSTRAINT chk_consent_revoked CHECK (revoked_at IS NULL OR revoked_at >= recorded_at)
-);
-
-CREATE INDEX IF NOT EXISTS ix_consents_patient_type ON patient_consents (
-    patient_id, consent_type, recorded_at DESC
-);
-
--- ---------------------------------------------------------------------------
--- clinician_notes — free-text chart notes (access enforced in app layer)
--- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS clinician_notes (
-    id           BIGSERIAL PRIMARY KEY,
-    patient_id   BIGINT NOT NULL REFERENCES patients (id) ON DELETE CASCADE,
-    doctor_id    BIGINT REFERENCES doctors (id) ON DELETE SET NULL,
-    body         TEXT NOT NULL,
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS ix_clinician_notes_patient ON clinician_notes (patient_id, created_at DESC);
-
--- ---------------------------------------------------------------------------
--- audit_events — PHI access / notable actions (minimal; expand as needed)
--- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS audit_events (
+CREATE TABLE alerts (
     id              BIGSERIAL PRIMARY KEY,
-    ts              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    actor_type      TEXT NOT NULL DEFAULT 'system',
-    doctor_id       BIGINT REFERENCES doctors (id) ON DELETE SET NULL,
+    device_id       TEXT NOT NULL REFERENCES devices (device_id) ON DELETE CASCADE,
     patient_id      BIGINT REFERENCES patients (id) ON DELETE SET NULL,
-    device_id       TEXT,
-    action          TEXT NOT NULL,
-    payload         JSONB NOT NULL DEFAULT '{}'::JSONB
-);
-
-CREATE INDEX IF NOT EXISTS ix_audit_ts ON audit_events (ts DESC);
-CREATE INDEX IF NOT EXISTS ix_audit_patient_ts ON audit_events (patient_id, ts DESC)
-    WHERE patient_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS ix_audit_doctor_ts ON audit_events (doctor_id, ts DESC)
-    WHERE doctor_id IS NOT NULL;
-
--- ---------------------------------------------------------------------------
--- vitals_readings — one row per D1 message after scoring
--- No FK vitals.device_id -> devices: ingest may precede device registration row.
--- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS vitals_readings (
-    id              BIGSERIAL PRIMARY KEY,
-    device_id       TEXT        NOT NULL,
     ts              TIMESTAMPTZ NOT NULL,
-    patient_id      BIGINT REFERENCES patients (id) ON DELETE SET NULL,
     pulse           INTEGER,
     blood_oxygen    REAL,
     temperature     REAL,
-    is_falling      BOOLEAN     NOT NULL DEFAULT FALSE,
-    is_moving       BOOLEAN     NOT NULL DEFAULT FALSE,
-    contact_ok      BOOLEAN     NOT NULL,
-    hr_status       TEXT,
-    spo2_status     TEXT,
-    temp_status     TEXT,
-    overall_status  TEXT,
-    risk_score      REAL,
-    model_version   TEXT,
+    is_falling      BOOLEAN NOT NULL DEFAULT FALSE,
+    is_moving       BOOLEAN NOT NULL DEFAULT FALSE,
+    hr_status       vital_status,
+    spo2_status     vital_status,
+    temp_status     vital_status,
+    reason          TEXT NOT NULL,
+    acknowledged    BOOLEAN NOT NULL DEFAULT FALSE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS ix_vitals_device_ts ON vitals_readings (device_id, ts DESC);
-CREATE INDEX IF NOT EXISTS ix_vitals_status_ts ON vitals_readings (overall_status, ts DESC);
+CREATE INDEX ix_alerts_device_ts ON alerts (device_id, ts DESC);
+CREATE INDEX ix_alerts_patient_ts ON alerts (patient_id, ts DESC) WHERE patient_id IS NOT NULL;
+CREATE INDEX ix_alerts_unack ON alerts (acknowledged, ts DESC);
 
 -- ---------------------------------------------------------------------------
--- alerts — Kafka mirror; optional patient_id for clinician views
+-- model_predictions — no vitals_reading_id; optional Influx correlation
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS alerts (
-    id              BIGSERIAL PRIMARY KEY,
-    device_id       TEXT        NOT NULL,
-    patient_id      BIGINT REFERENCES patients (id) ON DELETE SET NULL,
-    ts              TIMESTAMPTZ NOT NULL,
-    severity        TEXT        NOT NULL,
-    reason          TEXT        NOT NULL,
-    payload         JSONB       NOT NULL,
-    acknowledged    BOOLEAN     NOT NULL DEFAULT FALSE,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS ix_alerts_device_ts ON alerts (device_id, ts DESC);
-CREATE INDEX IF NOT EXISTS ix_alerts_patient_ts ON alerts (patient_id, ts DESC)
-    WHERE patient_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS ix_alerts_unack ON alerts (acknowledged, ts DESC);
-
--- ---------------------------------------------------------------------------
--- alert_notifications — delivery attempts to D3 / email / push gateways
--- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS alert_notifications (
-    id              BIGSERIAL PRIMARY KEY,
-    alert_id        BIGINT NOT NULL REFERENCES alerts (id) ON DELETE CASCADE,
-    channel         TEXT NOT NULL,
-    recipient       TEXT,
-    doctor_id       BIGINT REFERENCES doctors (id) ON DELETE SET NULL,
-    status          TEXT NOT NULL DEFAULT 'pending',
-    detail          TEXT,
-    payload         JSONB NOT NULL DEFAULT '{}'::JSONB,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    sent_at         TIMESTAMPTZ
-);
-
-CREATE INDEX IF NOT EXISTS ix_alert_notif_alert ON alert_notifications (alert_id);
-CREATE INDEX IF NOT EXISTS ix_alert_notif_status ON alert_notifications (status, created_at DESC);
-
--- ---------------------------------------------------------------------------
--- model_predictions — horizon e.g. 0 vs 30 minutes
--- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS model_predictions (
+CREATE TABLE model_predictions (
     id                            BIGSERIAL PRIMARY KEY,
-    vitals_reading_id             BIGINT REFERENCES vitals_readings (id) ON DELETE SET NULL,
     device_id                     TEXT NOT NULL,
     ts                            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     model_name                    TEXT NOT NULL DEFAULT 'risk',
     model_version                 TEXT,
-    prediction_horizon_minutes    INT NOT NULL DEFAULT 0,
+    prediction_horizon_minutes    INTEGER NOT NULL DEFAULT 0,
     risk_score                    REAL,
     risk_level                    INTEGER,
     probabilities                 JSONB,
-    extra                         JSONB NOT NULL DEFAULT '{}'::JSONB,
+    extra                         JSONB NOT NULL DEFAULT '{}'::jsonb,
+    influx_point_ref              TEXT,
     created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_horizon_nonneg CHECK (prediction_horizon_minutes >= 0)
+    CONSTRAINT chk_model_pred_horizon CHECK (prediction_horizon_minutes >= 0)
 );
 
-CREATE INDEX IF NOT EXISTS ix_model_pred_device_ts ON model_predictions (device_id, ts DESC);
-CREATE INDEX IF NOT EXISTS ix_model_pred_reading ON model_predictions (vitals_reading_id)
-    WHERE vitals_reading_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS ix_model_pred_model_horizon ON model_predictions (
-    model_name, prediction_horizon_minutes, ts DESC
-);
+CREATE INDEX ix_model_pred_device_ts ON model_predictions (device_id, ts DESC);
 
 -- ---------------------------------------------------------------------------
--- model_runs — training / batch lineage
+-- model_runs
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS model_runs (
+CREATE TABLE model_runs (
     id              BIGSERIAL PRIMARY KEY,
     external_run_id TEXT UNIQUE,
     model_name      TEXT NOT NULL,
@@ -271,32 +239,49 @@ CREATE TABLE IF NOT EXISTS model_runs (
     notes           TEXT
 );
 
-CREATE INDEX IF NOT EXISTS ix_model_runs_started ON model_runs (started_at DESC);
+-- ---------------------------------------------------------------------------
+-- clinician_notes
+-- ---------------------------------------------------------------------------
+CREATE TABLE clinician_notes (
+    id          BIGSERIAL PRIMARY KEY,
+    patient_id  BIGINT NOT NULL REFERENCES patients (id) ON DELETE CASCADE,
+    doctor_id   BIGINT REFERENCES doctor (doctor_id) ON DELETE SET NULL,
+    note        TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ix_clinician_notes_patient ON clinician_notes (patient_id, created_at DESC);
 
 -- ---------------------------------------------------------------------------
--- Upgrade path: databases created from an older revision of this script
+-- audit_events
 -- ---------------------------------------------------------------------------
-ALTER TABLE organizations ADD COLUMN IF NOT EXISTS meta JSONB NOT NULL DEFAULT '{}'::JSONB;
+CREATE TABLE audit_events (
+    id             BIGSERIAL PRIMARY KEY,
+    ts             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    user_id        BIGINT REFERENCES users (id) ON DELETE SET NULL,
+    action         audit_action_category NOT NULL DEFAULT 'other',
+    action_detail  TEXT NOT NULL DEFAULT '',
+    actor_role     user_role,
+    payload        JSONB NOT NULL DEFAULT '{}'::jsonb
+);
 
-ALTER TABLE patients
-    ADD COLUMN IF NOT EXISTS organization_id BIGINT REFERENCES organizations (id) ON DELETE SET NULL;
-CREATE INDEX IF NOT EXISTS ix_patients_org ON patients (organization_id);
+CREATE INDEX ix_audit_ts ON audit_events (ts DESC);
+CREATE INDEX ix_audit_user_ts ON audit_events (user_id, ts DESC) WHERE user_id IS NOT NULL;
 
-ALTER TABLE doctors
-    ADD COLUMN IF NOT EXISTS organization_id BIGINT REFERENCES organizations (id) ON DELETE SET NULL;
-ALTER TABLE doctors
-    ADD COLUMN IF NOT EXISTS external_identity_sub TEXT UNIQUE;
-CREATE INDEX IF NOT EXISTS ix_doctors_org ON doctors (organization_id);
-CREATE INDEX IF NOT EXISTS ix_doctors_external_sub ON doctors (external_identity_sub)
-    WHERE external_identity_sub IS NOT NULL;
+-- ---------------------------------------------------------------------------
+-- assign_req
+-- ---------------------------------------------------------------------------
+CREATE TABLE assign_req (
+    id          BIGSERIAL PRIMARY KEY,
+    user_id     BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    org_id      BIGINT NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    notes       TEXT,
+    role        user_role NOT NULL,
+    status      assign_request_status NOT NULL DEFAULT 'pending',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    decided_at  TIMESTAMPTZ
+);
 
-ALTER TABLE vitals_readings
-    ADD COLUMN IF NOT EXISTS patient_id BIGINT REFERENCES patients (id) ON DELETE SET NULL;
+CREATE INDEX ix_assign_req_org_status ON assign_req (org_id, status, created_at DESC);
 
-ALTER TABLE alerts
-    ADD COLUMN IF NOT EXISTS patient_id BIGINT REFERENCES patients (id) ON DELETE SET NULL;
-
-CREATE INDEX IF NOT EXISTS ix_vitals_patient_ts ON vitals_readings (patient_id, ts DESC)
-    WHERE patient_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS ix_alerts_patient_ts ON alerts (patient_id, ts DESC)
-    WHERE patient_id IS NOT NULL;

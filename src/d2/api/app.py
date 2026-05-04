@@ -1,13 +1,9 @@
 """
 FastAPI application factory.
 
-TODO (API track + D4):
+TODO (D4):
+  - Replace wildcard CORS with specific D3 origins in production.
   - Add OAuth2 bearer validation middleware (Keycloak JWKS).
-  - Add CORS only for known D3 origins in non-local environments.
-  - Mount Prometheus metrics at /metrics.
-
-TODO (API track):
-  - Register routers from d2.api.routes; implement OpenAPI examples matching docs/INTEGRATION_D3.md.
 """
 
 from __future__ import annotations
@@ -17,8 +13,10 @@ import socket
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.requests import Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy.exc import OperationalError
 from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
@@ -80,6 +78,11 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        """Prometheus scrape endpoint."""
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     def _db_unreachable_response(
         _request: Request, label: str, exc: BaseException

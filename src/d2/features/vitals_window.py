@@ -1,16 +1,17 @@
 """
 Rolling-window and threshold-based features on vital signs.
 
-TODO (Features track + ML track agreement):
-  1) Match the logic used to build `training_dataset.csv` (rolling means, std, trend labels).
-  2) Define a fixed-size input: e.g. last N readings per vital, or last T minutes resampled.
-  3) Implement pure functions: (history: DataFrame or list of readings) -> feature dict / np.ndarray.
-  4) Add unit tests in tests/unit/ with synthetic windows (known HR/SpO2 -> expected trend).
+Implemented:
+  - build_feature_row(): windowing, 1-hour rolling means, per-vital threshold classification,
+    worst-case overall_status (normal / warning / critical) — all aligned with INTEGRATION_D3.md.
+  - classify_overall_status(): rule-based worst-of-three vital statuses.
+  - Thresholds dataclass: all clinical thresholds in one place; override per-call.
 
-TODO (Integration with D3):
-  - Align status / trend enums with docs/INTEGRATION_D3.md (normal | warning | critical).
+Known gaps (ML track alignment):
+  - Rolling std / trend labels not yet computed here — notebooks compute them from the CSV.
+    Extend _rolling_means_1h to also return std + trend if the ML model needs them for live scoring.
 
-Do not duplicate this logic inside the ML notebook — import from this module for train/serve parity.
+Do not duplicate this logic inside ML notebooks — import from this module for train/serve parity.
 """
 
 from __future__ import annotations
@@ -48,8 +49,10 @@ def build_feature_row(
 
     Each reading dict should align with the D1/D2 contract (timestamp, pulse_rate, spo2, temperature, ...).
 
-    Raises:
-        NotImplementedError: until the Features track implements this.
+    Returns:
+        Feature dict with keys: device_id, time, age, gender, gender_num,
+        heart_rate, spo2, temperature_c, hr_mean_1h, spo2_mean_1h, temp_mean_1h,
+        hr_status, spo2_status, temp_status, overall_status.
     """
     if not vitals_history:
         raise ValueError("vitals_history must contain at least 1 reading")
@@ -113,7 +116,7 @@ def classify_overall_status(
     """
     Map engineered features + raw vitals to overall_status: 'normal' | 'warning' | 'critical'.
 
-    TODO: Port rules from dataset build scripts or clinical thresholds agreed with stakeholders.
+    Uses worst-of-three rule across hr_status, spo2_status, temp_status.
     """
     thresholds = thresholds or Thresholds()
 

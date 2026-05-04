@@ -9,6 +9,7 @@ Live path:
        -> d2.features.vitals_window.build_feature_row
        -> d2.models.inference.score_window  (graceful fallback: threshold-only)
        -> d2.db.repository.insert_reading
+       -> optional InfluxDB point (measurement ``vitals``) when INFLUX_URL + INFLUX_TOKEN set
        -> Kafka topic `vitals.scored`
        -> if overall_status == "critical": insert_alert + publish to `alerts`
 
@@ -26,11 +27,15 @@ from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Any
 
+from kafka.errors import CommitFailedError
+
 from d2.config import Settings, get_settings
 from d2.db.connection import get_session_maker
 from d2.db import repository
+from d2.influx import VitalsInfluxWriter, maybe_vitals_influx_writer
 from d2.features.vitals_window import build_feature_row
 from d2.models import inference
+from d2.models.inference import LoadedModel
 from d2.observability.metrics import (
     ALERTS_EMITTED,
     MESSAGES_FAILED,
@@ -38,6 +43,10 @@ from d2.observability.metrics import (
     PROCESSING_SECONDS,
 )
 from d2.streaming.kafka_io import create_consumer, create_producer
+from prometheus_client import start_http_server
+
+# LSTM needs at least this many history entries before it can score.
+_LSTM_MIN_HISTORY = 60
 
 log = logging.getLogger(__name__)
 
@@ -112,22 +121,38 @@ def build_alert(db_row: dict[str, Any]) -> dict[str, Any]:
         "device_id": db_row["device_id"],
         "patient_id": db_row.get("patient_id"),
         "ts": db_row["ts"],
-        "severity": db_row.get("overall_status") or "warning",
+        "pulse": db_row.get("pulse"),
+        "blood_oxygen": db_row.get("blood_oxygen"),
+        "temperature": db_row.get("temperature"),
+        "is_falling": bool(db_row.get("is_falling")),
+        "is_moving": bool(db_row.get("is_moving")),
+        "hr_status": db_row.get("hr_status"),
+        "spo2_status": db_row.get("spo2_status"),
+        "temp_status": db_row.get("temp_status"),
         "reason": "; ".join(triggers) or "threshold_breach",
-        "payload": db_row,
     }
 
 
 def run_worker() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = get_settings()
+
+    if settings.worker_metrics_port:
+        start_http_server(settings.worker_metrics_port)
+        log.info(
+            "Prometheus metrics on http://localhost:%d/metrics",
+            settings.worker_metrics_port,
+        )
+
     consumer = create_consumer(settings)
     producer = create_producer(settings)
     session_maker = get_session_maker(settings)
+    influx_writer: VitalsInfluxWriter | None = maybe_vitals_influx_writer(settings)
 
     history: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=_HISTORY_MAXLEN))
 
     model = _try_load_model(settings)
+    lstm_model = _try_load_lstm_model(settings)
 
     # One persistent event loop for the whole worker lifetime: asyncpg connections
     # are bound to the loop they were created on, so repeated asyncio.run() would
@@ -152,9 +177,30 @@ def run_worker() -> None:
                 break
             t0 = time.perf_counter()
             try:
-                _process_one(msg, history, model, settings, session_maker, producer, loop)
-                consumer.commit()
+                _process_one(
+                    msg,
+                    history,
+                    model,
+                    settings,
+                    session_maker,
+                    producer,
+                    loop,
+                    influx_writer,
+                    lstm_model=lstm_model,
+                )
                 MESSAGES_PROCESSED.labels(topic=settings.kafka_topic_vitals_raw).inc()
+                try:
+                    consumer.commit()
+                except CommitFailedError:
+                    # Consumer was temporarily evicted (rebalance). The message
+                    # was processed and persisted — skip the commit and continue.
+                    # Kafka will redeliver the message to another consumer in the
+                    # group, which is acceptable under at-least-once semantics.
+                    log.warning(
+                        "offset commit skipped (rebalance) offset=%s partition=%s",
+                        getattr(msg, "offset", None),
+                        getattr(msg, "partition", None),
+                    )
             except Exception:
                 log.exception(
                     "failed offset=%s partition=%s — not committing",
@@ -173,6 +219,11 @@ def run_worker() -> None:
         finally:
             producer.close()
             consumer.close()
+            if influx_writer is not None:
+                try:
+                    influx_writer.close()
+                except Exception:
+                    log.exception("InfluxDB client close failed")
             try:
                 loop.run_until_complete(_dispose())
             finally:
@@ -187,6 +238,9 @@ def _process_one(
     session_maker: Any,
     producer: Any,
     loop: asyncio.AbstractEventLoop,
+    influx_writer: VitalsInfluxWriter | None,
+    *,
+    lstm_model: Any = None,
 ) -> None:
     row = normalize(msg.value)
     history[row["device_id"]].append(to_feature_input(row))
@@ -204,7 +258,56 @@ def _process_one(
 
     db_row = to_db_row(row, features, score, settings.model_version)
 
-    loop.run_until_complete(_persist_reading(session_maker, db_row))
+    # Auto-register device on first sight (alerts table has FK to devices).
+    loop.run_until_complete(_upsert_device(session_maker, row["device_id"]))
+
+    # vitals_readings table removed — raw readings live in InfluxDB only.
+    # Write to InfluxDB immediately; reading_id is not needed for predictions.
+    if influx_writer is not None:
+        influx_writer.write(db_row)
+
+    # Persist MLP prediction in model_predictions table (horizon = 0 min = current risk).
+    if score:
+        loop.run_until_complete(
+            _persist_prediction(
+                session_maker,
+                device_id=row["device_id"],
+                ts=row["ts"],
+                reading_id=None,
+                model_name="mlp_risk",
+                model_version=settings.model_version,
+                horizon_minutes=0,
+                risk_score=score.get("risk_score"),
+                risk_level=score.get("risk_level"),
+                probabilities=score.get("risk_probabilities"),
+            )
+        )
+
+    # LSTM future-risk prediction (30-min horizon) when enough history is buffered.
+    if lstm_model is not None and isinstance(lstm_model, LoadedModel):
+        hist_list = list(history[row["device_id"]])
+        if len(hist_list) >= _LSTM_MIN_HISTORY:
+            try:
+                future_score = inference.score_sequence(hist_list, lstm_model)
+                loop.run_until_complete(
+                    _persist_prediction(
+                        session_maker,
+                        device_id=row["device_id"],
+                        ts=row["ts"],
+                        reading_id=None,
+                        model_name="lstm_risk",
+                        model_version=settings.model_version,
+                        horizon_minutes=lstm_model.horizon_min,
+                        risk_score=future_score.get("future_risk_score"),
+                        risk_level=future_score.get("future_risk_level"),
+                        probabilities=future_score.get("future_risk_probabilities"),
+                    )
+                )
+            except Exception:
+                log.exception("LSTM score_sequence failed — skipping future prediction")
+                MESSAGES_FAILED.labels(
+                    topic=settings.kafka_topic_vitals_raw, stage="lstm_score"
+                ).inc()
 
     producer.send(
         settings.kafka_topic_vitals_scored,
@@ -220,12 +323,48 @@ def _process_one(
             key=row["device_id"].encode("utf-8"),
             value=alert,
         )
-        ALERTS_EMITTED.labels(severity=alert["severity"]).inc()
+        _severity = "critical" if "critical" in (
+            alert.get("hr_status"), alert.get("spo2_status"), alert.get("temp_status")
+        ) else "warning"
+        ALERTS_EMITTED.labels(severity=_severity).inc()
 
 
-async def _persist_reading(session_maker: Any, db_row: dict[str, Any]) -> None:
+async def _upsert_device(session_maker: Any, device_id: str) -> None:
     async with session_maker() as session:
-        await repository.insert_reading(session, db_row)
+        await repository.upsert_device(session, device_id)
+
+
+async def _persist_reading(session_maker: Any, db_row: dict[str, Any]) -> int:
+    async with session_maker() as session:
+        return await repository.insert_reading(session, db_row)
+
+
+async def _persist_prediction(
+    session_maker: Any,
+    *,
+    device_id: str,
+    ts: Any,
+    reading_id: int | None,
+    model_name: str,
+    model_version: str,
+    horizon_minutes: int,
+    risk_score: float | None,
+    risk_level: int | None,
+    probabilities: list[float] | None,
+) -> None:
+    async with session_maker() as session:
+        await repository.insert_prediction(
+            session,
+            device_id=device_id,
+            ts=ts,
+            reading_id=reading_id,
+            model_name=model_name,
+            model_version=model_version,
+            horizon_minutes=horizon_minutes,
+            risk_score=risk_score,
+            risk_level=risk_level,
+            probabilities=probabilities,
+        )
 
 
 async def _persist_alert(session_maker: Any, alert: dict[str, Any]) -> None:
@@ -242,10 +381,26 @@ def _try_load_model(settings: Settings) -> Any:
     try:
         return inference.load_model(settings.model_checkpoint_path)
     except (FileNotFoundError, NotImplementedError) as exc:
-        log.warning("model not available (%s) — using threshold-only scoring", exc)
+        log.warning("MLP model not available (%s) — using threshold-only scoring", exc)
         return None
     except Exception:
-        log.exception("model load failed — using threshold-only scoring")
+        log.exception("MLP model load failed — using threshold-only scoring")
+        return None
+
+
+def _try_load_lstm_model(settings: Settings) -> Any:
+    path = getattr(settings, "model_lstm_checkpoint_path", "")
+    if not path:
+        return None
+    try:
+        m = inference.load_model(path)
+        log.info("LSTM model loaded from %s (horizon=%d min)", path, m.horizon_min)
+        return m
+    except FileNotFoundError:
+        log.info("LSTM checkpoint not found at %s — future-risk scoring disabled", path)
+        return None
+    except Exception:
+        log.exception("LSTM model load failed — future-risk scoring disabled")
         return None
 
 

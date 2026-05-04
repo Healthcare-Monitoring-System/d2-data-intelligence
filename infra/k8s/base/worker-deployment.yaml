@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: d2-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: d2-worker
+  template:
+    metadata:
+      labels:
+        app: d2-worker
+    spec:
+      containers:
+        - name: worker
+          image: ghcr.io/your-org/d2-data-intelligence:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -m
+            - d2.streaming.worker
+          envFrom:
+            - configMapRef:
+                name: d2-config
+            - secretRef:
+                name: d2-secrets

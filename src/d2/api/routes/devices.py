@@ -49,6 +49,9 @@ async def get_devices(session: DbSession) -> list[DeviceInfo]:
                 last_seen=last_seen,
                 assigned_patient_pk=assigned_pk,
                 recent_ok=recent_ok,
+                battery_level=r.get("battery_level"),
+                device_type=r.get("device_type"),
+                connection_status=r.get("connection_status"),
             )
         )
     return out
@@ -93,6 +96,9 @@ async def get_patient_devices(patient_id: str, session: DbSession) -> list[Devic
                 last_seen=last_seen,
                 assigned_patient_pk=pk,
                 recent_ok=recent_ok,
+                battery_level=row_catalog.get("battery_level") if row_catalog else None,
+                device_type=row_catalog.get("device_type") if row_catalog else None,
+                connection_status=row_catalog.get("connection_status") if row_catalog else None,
             )
         )
     return out

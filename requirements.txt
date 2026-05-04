@@ -13,8 +13,14 @@ pydantic-settings>=2.0
 # ML (member: PyTorch track)
 torch>=2.0
 
+# Public dataset (VitalDB) helpers
+vitaldb>=1.4
+
 # Streaming (member: Kafka track)
 kafka-python>=2.0
+
+# Time-series (InfluxDB 2.x — worker vitals writes)
+influxdb-client>=1.38,<2
 
 # Database (member: Postgres track)
 sqlalchemy>=2.0
