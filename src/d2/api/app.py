@@ -16,13 +16,14 @@ import logging
 import socket
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
+from d2.api.deps import get_current_user
 from d2.api.routes import health, vitals, vitals_routes, patients, alerts, devices, reports, auth
 from d2.config import database_hostname, get_settings
 from d2.db.connection import dispose_engine
@@ -102,12 +103,13 @@ def create_app() -> FastAPI:
         return _db_unreachable_response(request, "refused", exc)
 
     app.include_router(health.router, tags=["health"])
-    app.include_router(vitals.router, prefix="/v1", tags=["vitals"])
-    app.include_router(vitals_routes.router, prefix="/api", tags=["vitals"])
-    app.include_router(patients.router, prefix="/api", tags=["patients"])
-    app.include_router(alerts.router, prefix="/api", tags=["alerts"])
-    app.include_router(devices.router, prefix="/api", tags=["devices"])
-    app.include_router(reports.router, prefix="/api", tags=["reports"])
+    auth_dependency = [Depends(get_current_user)]
+    app.include_router(vitals.router, prefix="/v1", tags=["vitals"], dependencies=auth_dependency)
+    app.include_router(vitals_routes.router, prefix="/api", tags=["vitals"], dependencies=auth_dependency)
+    app.include_router(patients.router, prefix="/api", tags=["patients"], dependencies=auth_dependency)
+    app.include_router(alerts.router, prefix="/api", tags=["alerts"], dependencies=auth_dependency)
+    app.include_router(devices.router, prefix="/api", tags=["devices"], dependencies=auth_dependency)
+    app.include_router(reports.router, prefix="/api", tags=["reports"], dependencies=auth_dependency)
     app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
     return app
 
