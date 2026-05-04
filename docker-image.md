@@ -9,6 +9,7 @@ This document explains the Docker configuration, services architecture, and work
 - [Files Created](#files-created)
 - [Prerequisites](#prerequisites)
 - [Quick Start](#quick-start)
+- [Connect to PostgreSQL and InfluxDB](#connect-to-postgresql-and-influxdb)
 - [Services](#services)
 - [Workflows](#workflows)
 - [Configuration](#configuration)
@@ -106,11 +107,12 @@ D1 Devices / External Kafka  →  D2 Worker  →  PostgreSQL
 
 **Services:**
 1. **postgres** - PostgreSQL 16 database
-2. **migrate** - One-shot SQL migration runner
-3. **api** - FastAPI application server
-4. **worker** - Kafka consumer/streaming processor
-5. **kafka** - Kafka broker (for local development)
-6. **zookeeper** - Zookeeper (required by Kafka)
+2. **influxdb** - InfluxDB 2.x (time-series vitals, local dev)
+3. **migrate** - One-shot SQL migration runner
+4. **api** - FastAPI application server
+5. **worker** - Kafka consumer/streaming processor
+6. **kafka** - Kafka broker (for local development)
+7. **zookeeper** - Zookeeper (required by Kafka)
 
 **Features:**
 - Health checks on critical services
@@ -186,7 +188,10 @@ docker compose build api
 
 ### 4. Start Services
 ```bash
-# Start all services in background
+# Start all services in background (rebuild images when code or Dockerfile changed)
+docker compose up -d --build
+
+# Same without rebuild
 docker compose up -d
 
 # Start with logs visible
@@ -224,7 +229,64 @@ xdg-open http://localhost:8000/docs  # Linux
 start http://localhost:8000/docs  # Windows
 ```
 
-### 7. Stop Services
+### 7. Connect to PostgreSQL and InfluxDB
+
+After `docker compose up -d --build`, wait until Postgres and InfluxDB are healthy (`docker compose ps`) and the one-shot `migrate` container has finished successfully. Then connect from your machine using the **published ports** (defaults below match `docker-compose.yml`; override with `POSTGRES_PORT`, `INFLUX_PORT`, `DB_*`, and `INFLUX_*` in `.env`).
+
+#### PostgreSQL (from your laptop)
+
+Compose maps the database to the host as **`localhost:<POSTGRES_PORT>`** (default **`5431`**) so it does not clash with a local Postgres on 5432.
+
+| Setting | Default (if unset) |
+| -------- | ------------------ |
+| Host | `127.0.0.1` or `localhost` |
+| Port | `5431` (`POSTGRES_PORT`) |
+| User | `d2` (`DB_USER`) |
+| Password | `d2_dev_password` (`DB_PASSWORD`) |
+| Database | `d2_vitals` (`DB_NAME`) |
+
+**psql (if installed on the host):**
+```bash
+psql "postgresql://d2:d2_dev_password@127.0.0.1:5431/d2_vitals"
+```
+
+**From inside the Postgres container (always port 5432 inside the network):**
+```bash
+docker compose exec postgres psql -U d2 -d d2_vitals
+```
+
+**DBeaver / pgAdmin:** create a PostgreSQL connection with the host, port, user, password, and database above. SSL is off for this local stack (`PG_SSL_REQUIRED=false` in app env).
+
+**Connection string for app code on the host** (async SQLAlchemy): use the same host and port, for example `postgresql+asyncpg://d2:d2_dev_password@127.0.0.1:5431/d2_vitals`.
+
+#### InfluxDB 2.x (from your laptop)
+
+The Influx UI and HTTP API are on **`http://localhost:<INFLUX_PORT>`** (default **`8086`**).
+
+| Setting | Default (if unset) |
+| -------- | ------------------ |
+| URL in browser | `http://localhost:8086` |
+| Initial admin user | `admin` (`INFLUX_ADMIN_USER`) |
+| Initial admin password | `dev_influx_admin_change_me` (`INFLUX_ADMIN_PASSWORD`) |
+| Org | `d2` (`INFLUX_ORG`) |
+| Bucket (vitals data) | `vitals` (`INFLUX_BUCKET`) |
+| API token (writes / queries) | `dev-influx-token-change-me` (`INFLUX_ADMIN_TOKEN`) — must match what the worker/API use in `.env` |
+
+1. Open **`http://localhost:8086`** and sign in with the admin user and password.  
+2. Use **Data Explorer**: bucket **`vitals`**, measurement **`vitals`** (what the worker writes), pick a time range (e.g. past 1 hour), then **Submit**.  
+3. Optional Flux query via Docker (replace the token if you overrode `INFLUX_ADMIN_TOKEN`):
+
+```bash
+docker exec -it d2-influxdb influx query \
+  'from(bucket:"vitals") |> range(start: -1h) |> limit(n: 10)' \
+  --host http://127.0.0.1:8086 \
+  --org d2 \
+  --token dev-influx-token-change-me
+```
+
+**Note:** If you change `INFLUX_ADMIN_TOKEN` in `.env` after InfluxDB has already been initialized, the data volume still holds the old token until you remove the volume (`docker compose down -v`) or reset Influx manually.
+
+### 8. Stop Services
 ```bash
 # Stop and remove containers (volumes persist)
 docker compose down
@@ -239,7 +301,7 @@ docker compose down -v
 
 ### PostgreSQL
 - **Image:** `postgres:16-alpine`
-- **Port:** 5432 (internal), exposed to host
+- **Port:** `5432` inside the Docker network; on the host, **`${POSTGRES_PORT:-5431}:5432`** (default **5431**)
 - **Volume:** `postgres_data` (named volume)
 - **Credentials:** User `d2`, Password from `DB_PASSWORD` env var
 - **Database:** `d2_vitals`
@@ -247,9 +309,18 @@ docker compose down -v
 
 **Access from host:**
 ```bash
-psql -h localhost -U d2 -d d2_vitals
+psql -h localhost -p 5431 -U d2 -d d2_vitals
 # Password: d2_dev_password (or $DB_PASSWORD)
 ```
+
+### InfluxDB 2.x
+- **Image:** `influxdb:2.7-alpine`
+- **Port:** **`${INFLUX_PORT:-8086}:8086`** on the host (default **8086**)
+- **Volume:** `influxdb_data`
+- **Purpose:** Time-series store for high-frequency vitals in local dev (worker writes when `INFLUX_URL` / token are set in compose env)
+- **Health Check:** `influx ping`
+
+**Access from host:** open `http://localhost:8086` and sign in with `INFLUX_ADMIN_USER` / `INFLUX_ADMIN_PASSWORD` from `.env` (see [Connect to PostgreSQL and InfluxDB](#connect-to-postgresql-and-influxdb)).
 
 ### D2 API
 - **Image:** Built from `./Dockerfile`
@@ -838,7 +909,7 @@ For issues or questions:
 
 ---
 
-**Last Updated:** May 2, 2026  
+**Last Updated:** May 4, 2026  
 **Docker Version Tested:** 20.10+  
 **Docker Compose Version Tested:** 1.29+  
 **Python Version:** 3.11  

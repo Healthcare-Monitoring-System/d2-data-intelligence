@@ -39,14 +39,19 @@ from d2.influx import VitalsInfluxWriter, maybe_vitals_influx_writer
 from d2.features.vitals_window import build_feature_row
 from d2.models import inference
 from d2.models.inference import LoadedModel
+from prometheus_client import start_http_server
 from d2.observability.metrics import (
+    ALERT_DELIVERY_ATTEMPTS,
+    ALERT_DELIVERY_FAILURES,
     ALERTS_EMITTED,
+    ANOMALY_RESULTS,
     MESSAGES_FAILED,
     MESSAGES_PROCESSED,
     PROCESSING_SECONDS,
+    VITALS_RECEIVED,
+    VITALS_REJECTED,
 )
 from d2.streaming.kafka_io import create_consumer, create_producer
-from prometheus_client import start_http_server
 
 # LSTM needs at least this many history entries before it can score.
 _LSTM_MIN_HISTORY = 60
@@ -244,11 +249,11 @@ def build_alert(db_row: dict[str, Any]) -> dict[str, Any]:
 def run_worker() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = get_settings()
-
-    if settings.worker_metrics_port:
-        start_http_server(settings.worker_metrics_port)
+    if settings.worker_metrics_enabled:
+        start_http_server(settings.worker_metrics_port, addr=settings.worker_metrics_host)
         log.info(
-            "Prometheus metrics on http://localhost:%d/metrics",
+            "worker metrics listening on %s:%s",
+            settings.worker_metrics_host,
             settings.worker_metrics_port,
         )
 
@@ -351,6 +356,10 @@ def _process_one(
     lstm_model: Any = None,
 ) -> None:
     row = normalize(msg.value)
+    if not _valid_row(row):
+        VITALS_REJECTED.labels(topic=settings.kafka_topic_vitals_raw, reason="invalid_payload").inc()
+        return
+    VITALS_RECEIVED.labels(topic=settings.kafka_topic_vitals_raw).inc()
     dem = loop.run_until_complete(_fetch_demographics_cached(session_maker, row["device_id"]))
     history[row["device_id"]].append(to_feature_input(row, demographics=dem))
     features = build_feature_row(list(history[row["device_id"]]))
@@ -366,6 +375,7 @@ def _process_one(
             ).inc()
 
     db_row = to_db_row(row, features, score, settings.model_version)
+    ANOMALY_RESULTS.labels(status=db_row.get("overall_status") or "unknown").inc()
 
     # Auto-register device on first sight (alerts table has FK to devices).
     loop.run_until_complete(_upsert_device(session_maker, row["device_id"]))
@@ -463,11 +473,17 @@ def _process_one(
     if db_row.get("overall_status") == "critical" or db_row.get("is_falling"):
         alert = build_alert(db_row)
         loop.run_until_complete(_persist_alert(session_maker, alert))
-        producer.send(
-            settings.kafka_topic_alerts,
-            key=row["device_id"].encode("utf-8"),
-            value=alert,
-        )
+        ALERT_DELIVERY_ATTEMPTS.labels(topic=settings.kafka_topic_alerts).inc()
+        try:
+            future = producer.send(
+                settings.kafka_topic_alerts,
+                key=row["device_id"].encode("utf-8"),
+                value=alert,
+            )
+            future.get(timeout=10)
+        except Exception:
+            ALERT_DELIVERY_FAILURES.labels(topic=settings.kafka_topic_alerts).inc()
+            raise
         _severity = "critical" if "critical" in (
             alert.get("hr_status"), alert.get("spo2_status"), alert.get("temp_status")
         ) else "warning"
@@ -571,6 +587,15 @@ def _try_load_lstm_model(settings: Settings) -> Any:
     except Exception:
         log.exception("LSTM model load failed — future-risk scoring disabled")
         return None
+
+
+def _valid_row(row: dict[str, Any]) -> bool:
+    if not row.get("device_id") or not row.get("ts"):
+        return False
+    has_any_signal = any(
+        row.get(k) is not None for k in ("pulse", "blood_oxygen", "temperature")
+    )
+    return has_any_signal
 
 
 def _to_int(x: Any) -> int | None:
