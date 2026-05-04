@@ -13,10 +13,38 @@ copy .env.example .env
 docker compose up -d
 ```
 
-- **API:** http://127.0.0.1:8000/docs  
+- **API:** http://127.0.0.1:18000/docs  
 - **Postgres:** `localhost:5432` (defaults `d2` / `d2_dev_password` / `d2_vitals` unless `DB_*` in `.env`)  
 - **InfluxDB UI:** http://127.0.0.1:8086 — login with `INFLUX_ADMIN_USER` / `INFLUX_ADMIN_PASSWORD` from `.env` (defaults in `docker-compose.yml`).  
+- **Prometheus:** http://127.0.0.1:19091  
+- **Grafana:** http://127.0.0.1:13000 — login with `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` from `.env` (defaults in `docker-compose.yml`).  
+- **Kafka external bootstrap:** `localhost:29093` (set `KAFKA_PORT` in `.env` if you need a different host port).  
 - **Influx token for apps:** `INFLUX_ADMIN_TOKEN` (same value is passed to `api`/`worker` as `INFLUX_TOKEN`).
+
+Grafana opens with the Prometheus datasource already configured. If you want to verify login after the first boot, open Grafana in a browser and sign in with the credentials above; the system and healthcare dashboards should appear in the D2 folder.
+
+## Importing dashboards (manual)
+
+If dashboards do not appear automatically, import them manually:
+
+- **Via Grafana UI:** Sign in to Grafana → "Create" (plus) → "Import" → upload `infra/grafana/dashboards/system-monitoring.json` or `infra/grafana/dashboards/healthcare-monitoring.json`.
+- **Via provisioning (recommended):** The compose mounts `infra/grafana/provisioning` into the container and the `dashboards` folder into `/var/lib/grafana/dashboards`. Provisioning is automatic on Grafana startup.
+
+To restart Grafana and re-apply provisioning after changes:
+
+```powershell
+docker compose restart grafana
+```
+
+Verify Grafana health and datasource programmatically:
+
+```powershell
+# wait a few seconds after restart, then
+Invoke-WebRequest http://127.0.0.1:13000/api/health -UseBasicParsing
+Invoke-WebRequest http://127.0.0.1:13000/api/datasources -UseBasicParsing -Headers @{Authorization = "Basic $([Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('admin:dev-grafana-change-me')))"}
+```
+
+If you set `GRAFANA_PORT` in `.env`, replace `13000` above with that value.
 
 **Note:** After the first `influxdb` container init, changing `DOCKER_INFLUXDB_INIT_*` does nothing until you remove the **`influxdb_data`** volume (`docker compose down -v` — destructive for local Influx data).
 
