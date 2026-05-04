@@ -24,6 +24,12 @@ x-app-environment: &app-environment
   MODEL_CHECKPOINT_PATH: ${MODEL_CHECKPOINT_PATH:-./checkpoints/model.pt}
   MODEL_VERSION: ${MODEL_VERSION:-0.1.0}
 
+  # InfluxDB 2.x — from inside containers use hostname `influxdb`; on the host use localhost:${INFLUX_PORT:-8086}
+  INFLUX_URL: ${INFLUX_URL:-http://influxdb:8086}
+  INFLUX_ORG: ${INFLUX_ORG:-d2}
+  INFLUX_BUCKET: ${INFLUX_BUCKET:-vitals}
+  INFLUX_TOKEN: ${INFLUX_ADMIN_TOKEN:-dev-influx-token-change-me}
+
   # Python
   PYTHONUNBUFFERED: "1"
 
@@ -40,7 +46,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-5431}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-d2} -d ${DB_NAME:-d2_vitals}"]
       interval: 10s
@@ -49,6 +55,32 @@ services:
       start_period: 5s
     networks:
       - d2-network
+    restart: unless-stopped
+
+  # InfluxDB 2.x — time-series store for high-frequency vitals (local dev).
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: d2-influxdb
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_ADMIN_USER:-admin}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_ADMIN_PASSWORD:-dev_influx_admin_change_me}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUX_ORG:-d2}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUX_BUCKET:-vitals}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_ADMIN_TOKEN:-dev-influx-token-change-me}
+    ports:
+      - "${INFLUX_PORT:-8086}:8086"
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+    networks:
+      - d2-network
+    # Influx image ships the `influx` CLI; pings local HTTP API on :8086
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 25s
     restart: unless-stopped
 
   # One-shot schema migration. API/worker wait for this to complete.
@@ -78,6 +110,8 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      influxdb:
+        condition: service_healthy
     volumes:
       - ./src:/app/src:ro
       - ./checkpoints:/app/checkpoints
@@ -105,6 +139,8 @@ services:
         condition: service_completed_successfully
       kafka:
         condition: service_healthy
+      influxdb:
+        condition: service_healthy
     volumes:
       - ./src:/app/src:ro
       - ./checkpoints:/app/checkpoints
@@ -114,6 +150,26 @@ services:
     healthcheck:
       disable: true
     init: true
+    restart: unless-stopped
+
+  # Zookeeper (required by Kafka) — must be healthy before Kafka starts.
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: d2-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      # Smaller heap for Docker Desktop (avoid OOM on 8 GB machines)
+      ZOOKEEPER_HEAP_OPTS: "-Xmx256m -Xms256m"
+    networks:
+      - d2-network
+    healthcheck:
+      # Confluent image ships `cub` — waits until ZK accepts clients (more reliable than nc on all builds).
+      test: ["CMD", "cub", "zk-ready", "localhost:2181", "30"]
+      interval: 10s
+      timeout: 35s
+      retries: 5
+      start_period: 20s
     restart: unless-stopped
 
   # Kafka (optional: local development Kafka broker)
@@ -129,9 +185,13 @@ services:
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms512m"
     depends_on:
-      - zookeeper
+      zookeeper:
+        condition: service_healthy
     ports:
       - "29092:29092"
     networks:
@@ -139,24 +199,15 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092"]
       interval: 10s
-      timeout: 10s
-      retries: 12
-      start_period: 20s
-    restart: unless-stopped
-
-  # Zookeeper (required by Kafka)
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.5.0
-    container_name: d2-zookeeper
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
-    networks:
-      - d2-network
+      timeout: 15s
+      retries: 20
+      start_period: 90s
     restart: unless-stopped
 
 volumes:
   postgres_data:
+    driver: local
+  influxdb_data:
     driver: local
 
 networks:
