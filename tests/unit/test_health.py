@@ -1,4 +1,4 @@
-"""Sanity check: API app imports and health route responds."""
+"""Sanity check: API app imports and liveness route responds."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from d2.api.app import app
 client = TestClient(app)
 
 
-def test_health_ok() -> None:
-    response = client.get("/health")
+def test_live_ok() -> None:
+    response = client.get("/live")
     assert response.status_code == 200
     body = response.json()
     assert body.get("status") == "ok"

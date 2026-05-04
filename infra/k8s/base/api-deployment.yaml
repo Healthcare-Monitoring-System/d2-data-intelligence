@@ -38,7 +38,7 @@ spec:
             periodSeconds: 15
           livenessProbe:
             httpGet:
-              path: /health
+              path: /live
               port: 8000
             initialDelaySeconds: 20
             periodSeconds: 30

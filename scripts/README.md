@@ -7,3 +7,7 @@
 - Document each script’s inputs, outputs, and approximate runtime in the script docstring.
 
 Avoid importing heavy ML stacks in scripts used on production servers unless necessary.
+
+## Deployment Bootstrap Scripts
+
+- `aws_m7i_k3s_argocd_bootstrap.sh`: bootstraps D2 on an AWS EC2 `m7i.large` instance with k3s, Argo CD, repo credentials, Kubernetes secrets, and the Argo CD Application.

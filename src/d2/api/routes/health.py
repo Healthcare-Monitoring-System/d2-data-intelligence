@@ -1,9 +1,12 @@
 """
-Liveness/readiness for K8s + load balancers.
+Liveness/readiness/health for K8s + load balancers.
 
+`/live` only proves the API process is alive. It should not check external
+dependencies, because Kubernetes liveness failures restart the container.
 `/ready` actually pings the DB so a misconfigured DATABASE_URL fails fast at
 deploy time rather than at first traffic. We deliberately don't ping Kafka
-here — readiness is scoped to the API's own dependencies.
+there — readiness is scoped to the API's own dependencies.
+`/health` is a fuller dependency health endpoint for humans/monitoring.
 """
 
 from __future__ import annotations
@@ -61,6 +64,11 @@ async def health(session: DbSession, response: Response) -> dict[str, str]:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {"status": "error", "component": "d2-api"}
 
+    return {"status": "ok", "component": "d2-api"}
+
+
+@router.get("/live", response_model=HealthBody)
+async def live() -> dict[str, str]:
     return {"status": "ok", "component": "d2-api"}
 
 

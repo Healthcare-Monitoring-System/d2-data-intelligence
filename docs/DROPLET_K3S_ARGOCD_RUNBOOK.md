@@ -437,6 +437,65 @@ git pull origin main
 kubectl apply -f infra/argocd/d2-application.yaml
 ```
 
+If `kubectl apply` fails while downloading OpenAPI validation data, retry without client-side validation:
+
+```bash
+kubectl apply --validate=false --request-timeout=60s -f infra/argocd/d2-application.yaml
+```
+
+If that also times out, check the local k3s API server before continuing:
+
+```bash
+kubectl get nodes --request-timeout=10s
+kubectl get pods -A --request-timeout=10s
+systemctl status k3s --no-pager
+```
+
+Also check whether the Droplet is out of memory, CPU, or disk:
+
+```bash
+free -h
+df -h
+uptime
+journalctl -u k3s -n 100 --no-pager
+```
+
+If memory is nearly full and swap is `0B`, add a small swap file to stabilize the single-node Droplet:
+
+```bash
+fallocate -l 2G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+cp /etc/fstab /etc/fstab.bak
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+free -h
+```
+
+For a single-node learning Droplet, restart k3s if the API server keeps timing out:
+
+```bash
+systemctl restart k3s
+sleep 30
+kubectl get nodes --request-timeout=20s
+kubectl get pods -A --request-timeout=20s
+```
+
+After a restart, some pods may remain `ContainerCreating`, `Init`, `Pending`, or `Terminating` for a few minutes.
+Check the pending pods directly:
+
+```bash
+kubectl describe pod -n d2 d2-postgres-0 --request-timeout=20s
+kubectl describe pod -n kube-system -l app=local-path-provisioner --request-timeout=20s
+```
+
+If Argo CD becomes `Unknown` or `Degraded` after the API server recovers, refresh and sync it again:
+
+```bash
+argocd app get d2-data-intelligence --refresh
+argocd app sync d2-data-intelligence
+```
+
 Check Argo CD Application:
 
 ```bash
@@ -494,7 +553,20 @@ Common first-run causes:
 
 - The migration job is still running.
 - The API readiness probe at `/ready` is waiting for database checks to pass.
+- The API liveness probe is restarting the pod because `/health` checks an unavailable optional dependency.
 - The latest image is still pulling or starting.
+
+If API logs show `health Kafka check failed` and pod events show `Liveness probe failed`, make sure the deployed manifest uses `/live` for liveness:
+
+```bash
+kubectl get deployment d2-api -n d2 -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.httpGet.path}{"\n"}'
+```
+
+Expected:
+
+```text
+/live
+```
 
 ## Step 10: Run Migration Job
 
@@ -537,20 +609,24 @@ kubectl logs -n d2 deploy/d2-worker --tail=100
 Port-forward API:
 
 ```bash
-kubectl port-forward -n d2 svc/d2-api 8000:8000 --address 0.0.0.0
+kubectl port-forward -n d2 svc/d2-api 8000:8000 --address 127.0.0.1
 ```
 
-From your laptop:
+In the same Droplet SSH session:
 
 ```bash
-curl http://SERVER_IP:8000/health
-curl http://SERVER_IP:8000/ready
+curl http://127.0.0.1:8000/live
+curl http://127.0.0.1:8000/ready
+curl http://127.0.0.1:8000/health
 ```
 
 Expected:
 
-- `/health` returns `ok`.
+- `/live` returns 200 if the API process is running.
 - `/ready` returns 200 if the API can connect to Postgres.
+- `/health` may return 503 until Kafka and other optional dependencies are configured.
+
+The `d2-api` Service is `ClusterIP`, so `curl http://SERVER_IP:8000/...` will not work unless you are actively running a public port-forward or exposing the service with NodePort, LoadBalancer, or an ingress.
 
 ## Step 12: Team Deployment Workflow After This
 
