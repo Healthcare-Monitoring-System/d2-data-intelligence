@@ -69,6 +69,8 @@ See **[docs/REPOSITORY_STRUCTURE.md](docs/REPOSITORY_STRUCTURE.md)** for the ful
 3. Open a **Pull Request** into `main`; ensure `pytest` and CI pass.
 4. Update **`docs/INTEGRATION_D3.md`** whenever request/response JSON changes.
 
+For the command-by-command Droplet setup using k3s and Argo CD, see **[docs/DROPLET_K3S_ARGOCD_RUNBOOK.md](docs/DROPLET_K3S_ARGOCD_RUNBOOK.md)**.
+
 ## Who owns what (reminder)
 
 Details: **[docs/MEMBER_ROLES.md](docs/MEMBER_ROLES.md)** (five peer roles).

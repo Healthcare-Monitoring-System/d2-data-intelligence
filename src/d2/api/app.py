@@ -1,13 +1,9 @@
 """
 FastAPI application factory.
 
-TODO (API track + D4):
+TODO (D4):
+  - Replace wildcard CORS with specific D3 origins in production.
   - Add OAuth2 bearer validation middleware (Keycloak JWKS).
-  - Add CORS only for known D3 origins in non-local environments.
-  - Mount Prometheus metrics at /metrics.
-
-TODO (API track):
-  - Register routers from d2.api.routes; implement OpenAPI examples matching docs/INTEGRATION_D3.md.
 """
 
 from __future__ import annotations
@@ -17,9 +13,10 @@ import socket
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.requests import Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy.exc import OperationalError
 
@@ -59,6 +56,15 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
 
+    # CORS — allow all origins for dev / demo; restrict to D3 origin in production.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     @app.middleware("http")
     async def _metrics_middleware(request: Request, call_next):
         if request.url.path == "/metrics":
@@ -82,6 +88,11 @@ def create_app() -> FastAPI:
                     status=str(status_code),
                 ).inc()
 
+    @app.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        """Prometheus scrape endpoint."""
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
     def _db_unreachable_response(
         _request: Request, label: str, exc: BaseException
     ) -> JSONResponse:
@@ -102,11 +113,6 @@ def create_app() -> FastAPI:
     async def _db_refused(request: Request, exc: ConnectionRefusedError) -> JSONResponse:
         """Nothing listening on host:port (wrong port, DB down, firewall)."""
         return _db_unreachable_response(request, "refused", exc)
-
-    @app.get("/metrics")
-    async def metrics() -> Response:
-        payload = generate_latest()
-        return Response(content=payload, media_type=CONTENT_TYPE_LATEST)
 
     app.include_router(health.router, tags=["health"])
     app.include_router(vitals.router, prefix="/v1", tags=["vitals"])

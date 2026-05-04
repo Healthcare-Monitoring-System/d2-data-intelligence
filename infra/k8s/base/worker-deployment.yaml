@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: d2-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: d2-worker
+  template:
+    metadata:
+      labels:
+        app: d2-worker
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull-secret
+      containers:
+        - name: worker
+          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.1
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -m
+            - d2.streaming.worker
+          envFrom:
+            - configMapRef:
+                name: d2-config
+            - secretRef:
+                name: d2-secrets

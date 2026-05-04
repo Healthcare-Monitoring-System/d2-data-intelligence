@@ -1,0 +1,482 @@
+# Droplet k3s and Argo CD Runbook
+
+This is the step-by-step guide for running D2 on your Droplet with Kubernetes and Argo CD.
+
+Use this when you want to move away from:
+
+```bash
+docker compose up -d --build
+```
+
+and toward:
+
+```text
+GitHub -> Argo CD -> Kubernetes -> running app
+```
+
+## Should This Be Done On The Droplet?
+
+Yes, for your current budget and learning stage.
+
+Use the Droplet as a single-node Kubernetes server with `k3s`. This gives you real Kubernetes and Argo CD without needing a paid managed Kubernetes cluster.
+
+Recommended Droplet size:
+
+- Minimum for learning: 2 GB RAM
+- Better: 4 GB RAM
+- Full stack with Kafka/Postgres/worker/API: 4 GB+ strongly recommended
+
+If the Droplet has only 1 GB RAM, Kubernetes plus this app stack may struggle.
+
+## Big Picture
+
+You will do this:
+
+1. Push your code to GitHub.
+2. GitHub Actions builds a Docker image.
+3. GitHub Actions pushes the Docker image to GitHub Container Registry.
+4. Install k3s on the Droplet.
+5. Install Argo CD on k3s.
+6. Create the Kubernetes database secret on the Droplet.
+7. Edit the Kubernetes manifests to use your real image.
+8. Edit the Argo CD Application to use your real GitHub repo.
+9. Commit and push the manifests.
+10. Apply the Argo CD Application.
+11. Argo CD deploys D2.
+
+## Step 0: Stop Docker Compose
+
+If Docker Compose is currently running the same app on the Droplet, stop it before moving to Kubernetes:
+
+```bash
+cd ~/d2-data-intelligence
+docker compose down
+```
+
+Do not run this unless you intentionally want to delete database volumes:
+
+```bash
+docker compose down -v
+```
+
+## Step 1: Push Repo Changes To GitHub
+
+From your local machine:
+
+```bash
+git status
+git add README.md docs infra
+git commit -m "Add Kubernetes and Argo CD deployment guides"
+git push origin main
+```
+
+If your team uses pull requests, push to a branch instead:
+
+```bash
+git checkout -b infra/k8s-argocd
+git add README.md docs infra
+git commit -m "Add Kubernetes and Argo CD deployment guides"
+git push origin infra/k8s-argocd
+```
+
+Then merge the PR.
+
+## Step 2: Build And Push Docker Image To GHCR
+
+The repo includes a GitHub Actions workflow at `.github/workflows/docker-image.yml`.
+
+When code is pushed to `main`, GitHub Actions builds the Dockerfile and pushes:
+
+```text
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-<commit-sha>
+```
+
+When you push a Git tag like `v0.1.0`, it also pushes:
+
+```text
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.0
+```
+
+You can also run it manually from GitHub:
+
+```text
+GitHub repo -> Actions -> Build and Push GHCR Image -> Run workflow
+```
+
+Use `image_tag` if you want an extra tag like:
+
+```text
+0.1.0
+```
+
+For the first release, create and push a tag from your local machine:
+
+```bash
+git checkout main
+git pull origin main
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Then check:
+
+```text
+GitHub repo -> Actions
+GitHub repo -> Packages
+```
+
+If the workflow fails with a package permission error, go to:
+
+```text
+GitHub repo -> Settings -> Actions -> General -> Workflow permissions
+```
+
+Enable:
+
+```text
+Read and write permissions
+```
+
+The workflow uses `GITHUB_TOKEN`, so you do not need to create a Docker Hub account or a Docker Hub token.
+
+## Step 3: Edit Kubernetes Image Names
+
+In these files:
+
+```text
+infra/k8s/base/api-deployment.yaml
+infra/k8s/base/worker-deployment.yaml
+infra/k8s/base/migrate-job.yaml
+```
+
+Replace:
+
+```text
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.0
+```
+
+with your pushed image tag when you release a newer version, for example:
+
+```text
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.1
+```
+
+Commit and push:
+
+```bash
+git add infra/k8s/base
+git commit -m "Point Kubernetes manifests to D2 image"
+git push origin main
+```
+
+## Step 4: Install k3s On The Droplet
+
+SSH into the Droplet:
+
+```bash
+ssh root@SERVER_IP
+```
+
+Install k3s:
+
+```bash
+curl -sfL https://get.k3s.io | sh -
+```
+
+Check node:
+
+```bash
+kubectl get nodes
+kubectl get pods -A
+```
+
+You should see one node with status `Ready`.
+
+If `kubectl` says permission denied, use:
+
+```bash
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+kubectl get nodes
+```
+
+## Step 5: Install Argo CD
+
+On the Droplet:
+
+```bash
+kubectl create namespace argocd
+kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+```
+
+Wait for Argo CD:
+
+```bash
+kubectl get pods -n argocd
+```
+
+Keep checking until the pods are `Running`.
+
+## Step 6: Access Argo CD UI
+
+On the Droplet, run:
+
+```bash
+kubectl port-forward svc/argocd-server -n argocd 8080:443 --address 0.0.0.0
+```
+
+Then open this in your browser:
+
+```text
+https://SERVER_IP:8080
+```
+
+Your browser will warn about HTTPS certificate trust. That is expected for this temporary access method.
+
+Get the first password:
+
+```bash
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d; echo
+```
+
+Login:
+
+```text
+username: admin
+password: output from command above
+```
+
+Change the password after logging in.
+
+For better security later, do not expose this port publicly. Use an SSH tunnel instead:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 root@SERVER_IP
+```
+
+## Step 7: Create The D2 Namespace And Secret
+
+Create namespace:
+
+```bash
+kubectl create namespace d2
+```
+
+Create the GHCR image pull secret if the GHCR package is private. Use a GitHub token that can read packages:
+
+```bash
+kubectl create secret docker-registry ghcr-pull-secret \
+  -n d2 \
+  --docker-server=ghcr.io \
+  --docker-username=YOUR_GITHUB_USERNAME \
+  --docker-password=YOUR_GITHUB_TOKEN \
+  --docker-email=YOUR_EMAIL
+```
+
+Create the app secret. Replace the password values first:
+
+```bash
+kubectl create secret generic d2-secrets \
+  -n d2 \
+  --from-literal=DB_USER=d2 \
+  --from-literal=DB_PASSWORD='CHANGE_THIS_PASSWORD' \
+  --from-literal=DB_NAME=d2_vitals \
+  --from-literal=DATABASE_URL='postgresql+asyncpg://d2:CHANGE_THIS_PASSWORD@d2-postgres:5432/d2_vitals' \
+  --from-literal=INFLUX_TOKEN=''
+```
+
+Check it exists:
+
+```bash
+kubectl get secret ghcr-pull-secret -n d2
+kubectl get secret d2-secrets -n d2
+```
+
+Important: these secrets are created manually so real tokens and passwords do not go into Git.
+
+## Step 8: Edit The Argo CD Application
+
+In your local repo, edit:
+
+```text
+infra/argocd/d2-application.yaml
+```
+
+Replace:
+
+```text
+https://github.com/Healthcare-Monitoring-System/d2-data-intelligence.git
+```
+
+with a different repo URL only if the actual repository name is different.
+
+Commit and push:
+
+```bash
+git add infra/argocd/d2-application.yaml
+git commit -m "Configure Argo CD application repo"
+git push origin main
+```
+
+If your repo is private, connect the repo in Argo CD first:
+
+```bash
+argocd repo add https://github.com/Healthcare-Monitoring-System/d2-data-intelligence.git --username YOUR_USERNAME --password YOUR_GITHUB_TOKEN
+```
+
+You need the `argocd` CLI for that command. For first setup, it may be easier to use a public repo or configure the private repo from the Argo CD UI.
+
+## Step 9: Apply The Argo CD Application
+
+On the Droplet:
+
+```bash
+cd ~/d2-data-intelligence
+git pull origin main
+kubectl apply -f infra/argocd/d2-application.yaml
+```
+
+Check Argo CD Application:
+
+```bash
+kubectl get applications -n argocd
+```
+
+Check D2 resources:
+
+```bash
+kubectl get all -n d2
+kubectl get pvc -n d2
+```
+
+## Step 10: Run Migration Job
+
+The starter manifests include a Kubernetes Job called `d2-migrate`.
+
+Check it:
+
+```bash
+kubectl get jobs -n d2
+kubectl logs -n d2 job/d2-migrate
+```
+
+If you need to rerun it after code changes:
+
+```bash
+kubectl delete job d2-migrate -n d2
+kubectl apply -f infra/k8s/base/migrate-job.yaml -n d2
+```
+
+## Step 11: Check API And Worker
+
+Check pods:
+
+```bash
+kubectl get pods -n d2
+```
+
+API logs:
+
+```bash
+kubectl logs -n d2 deploy/d2-api --tail=100
+```
+
+Worker logs:
+
+```bash
+kubectl logs -n d2 deploy/d2-worker --tail=100
+```
+
+Port-forward API:
+
+```bash
+kubectl port-forward -n d2 svc/d2-api 8000:8000 --address 0.0.0.0
+```
+
+From your laptop:
+
+```bash
+curl http://SERVER_IP:8000/health
+curl http://SERVER_IP:8000/ready
+```
+
+Expected:
+
+- `/health` returns `ok`.
+- `/ready` returns 200 if the API can connect to Postgres.
+
+## Step 12: Team Deployment Workflow After This
+
+After Argo CD is working, do not deploy by SSHing and running Docker Compose.
+
+Use this flow:
+
+```text
+developer creates branch
+developer pushes branch
+team reviews PR
+merge into main
+build and push new Docker image tag
+update Kubernetes manifest image tag
+push manifest update
+Argo CD syncs automatically
+```
+
+For now, image tag updates are manual. Later you can add GitHub Actions to build images automatically.
+
+## Troubleshooting
+
+See why pods are failing:
+
+```bash
+kubectl describe pod POD_NAME -n d2
+kubectl logs POD_NAME -n d2
+```
+
+Check events:
+
+```bash
+kubectl get events -n d2 --sort-by=.lastTimestamp
+```
+
+Check Argo CD sync status:
+
+```bash
+kubectl describe application d2-data-intelligence -n argocd
+```
+
+Restart API:
+
+```bash
+kubectl rollout restart deployment/d2-api -n d2
+```
+
+Restart worker:
+
+```bash
+kubectl rollout restart deployment/d2-worker -n d2
+```
+
+Delete and recreate everything managed by Argo CD:
+
+```bash
+kubectl delete application d2-data-intelligence -n argocd
+```
+
+Be careful with Postgres persistent volume data. Do not delete PVCs unless everyone agrees.
+
+## What To Improve Later
+
+- Use managed Postgres instead of in-cluster Postgres.
+- Use managed Kafka instead of in-cluster Kafka.
+- Add Ingress and HTTPS.
+- Add GitHub Actions to build and push Docker images.
+- Use Sealed Secrets or External Secrets instead of manually created Kubernetes Secrets.
+- Add resource limits for CPU and memory.
+- Add separate `dev`, `staging`, and `prod` overlays.
+
+## References
+
+- k3s quick start: https://docs.k3s.io/quick-start
+- Argo CD getting started: https://argo-cd.readthedocs.io/en/release-3.4/getting_started/
+- Docker push images: https://docs.docker.com/docker-hub/repos/manage/hub-images/push/

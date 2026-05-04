@@ -32,23 +32,24 @@ def patient_row_to_api(
     dob = row.get("date_of_birth")
     if isinstance(dob, datetime):
         dob = dob.date()
-    admission = row.get("created_at")
-    if isinstance(admission, datetime):
-        admission_str = admission.date().isoformat()
-    elif admission:
-        admission_str = str(admission)[:10]
-    else:
-        admission_str = date.today().isoformat()
-
     notes = row.get("notes") or ""
     gender = (row.get("gender") or "other").lower()
     if gender not in {"male", "female", "other"}:
         gender = "other"
 
+    # Use admitted_at when available; fall back to created_at for older rows.
+    admitted = row.get("admitted_at") or row.get("created_at")
+    if isinstance(admitted, datetime):
+        admission_str = admitted.date().isoformat()
+    elif admitted:
+        admission_str = str(admitted)[:10]
+    else:
+        admission_str = date.today().isoformat()
+
     return Patient(
         id=format_patient_slug(int(row["id"])),
         name=row.get("full_name") or "Unknown",
-        email="",  # not stored in minimal schema yet
+        email=row.get("email") or "",
         age=_age_from_dob(dob if isinstance(dob, date) else None),
         gender=gender,
         condition="Remote monitoring",
@@ -57,7 +58,7 @@ def patient_row_to_api(
         assignedDoctorName=doctor_name,
         admissionDate=admission_str,
         roomNumber=None,
-        contactNumber=None,
+        contactNumber=row.get("contact_number"),
         emergencyContact=None,
         devices=device_ids,
         lastUpdated=last_updated_iso,
@@ -108,12 +109,19 @@ def device_row_to_api(
     last_seen: datetime | None,
     assigned_patient_pk: int | None,
     recent_ok: bool,
+    battery_level: int | None = None,
+    device_type: str | None = None,
+    connection_status: str | None = None,
 ) -> DeviceInfo:
-    """Device catalog + vitals-derived status."""
-    if recent_ok:
+    """Device catalog + vitals-derived status.
+
+    connection_status from DB is authoritative when present;
+    falls back to recent_ok/last_seen heuristic for older rows.
+    """
+    if connection_status in ("connected", "disconnected"):
+        conn_status = connection_status
+    elif recent_ok:
         conn_status = "connected"
-    elif last_seen:
-        conn_status = "disconnected"
     else:
         conn_status = "disconnected"
 
@@ -124,13 +132,13 @@ def device_row_to_api(
             ls = ls.replace(tzinfo=timezone.utc)
         last_sync_iso = ls.isoformat().replace("+00:00", "Z")
 
-    dtype = hardware_model or (label or "").lower()[:32] or "sensor"
+    dtype = device_type or hardware_model or (label or "").lower()[:32] or "sensor"
     return DeviceInfo(
         id=device_id,
         type=dtype,
         name=label or device_id,
         status=conn_status,
-        batteryLevel=None,
+        batteryLevel=battery_level,
         signalStrength=None,
         lastSync=last_sync_iso,
         assignedPatient=format_patient_slug(assigned_patient_pk)

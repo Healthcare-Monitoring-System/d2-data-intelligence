@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from kafka import KafkaConsumer, KafkaProducer
@@ -30,11 +31,18 @@ def _ssl_kwargs(settings: Settings) -> dict[str, Any]:
     ca = resolve_repo_relative_path(settings.kafka_ssl_cafile)
     cert = resolve_repo_relative_path(settings.kafka_ssl_certfile)
     key = resolve_repo_relative_path(settings.kafka_ssl_keyfile)
-    if ca:
+    if settings.kafka_ssl_cafile and (not ca or not Path(ca).is_file()):
+        log.warning(
+            "Kafka SSL: CA file missing at resolved path %r (env KAFKA_SSL_CAFILE=%s). "
+            "For Aiven inside Docker, mount host ./infra/certs to /app/infra/certs.",
+            ca,
+            settings.kafka_ssl_cafile,
+        )
+    if ca and Path(ca).is_file():
         kwargs["ssl_cafile"] = ca
-    if cert:
+    if cert and Path(cert).is_file():
         kwargs["ssl_certfile"] = cert
-    if key:
+    if key and Path(key).is_file():
         kwargs["ssl_keyfile"] = key
     return kwargs
 
@@ -57,8 +65,13 @@ def create_consumer(settings: Settings) -> KafkaConsumer:
         value_deserializer=lambda v: json.loads(v.decode("utf-8")),
         enable_auto_commit=False,
         auto_offset_reset="latest",
-        request_timeout_ms=30000,
-        session_timeout_ms=15000,
+        # Timings aligned with D1's reference consumer (session_timeout default = 10 s).
+        # kafka-python 2.3.1 + Kafka 3.x: keep session/heartbeat at broker defaults
+        # so the JoinGroupRequest has 20 s headroom before it times out.
+        # session_timeout_ms default = 10000 (broker default)
+        # heartbeat_interval_ms default = 3000
+        request_timeout_ms=30000,       # must be > session_timeout_ms (10 s default)
+        max_poll_interval_ms=300000,    # 5 min — max time between poll() calls (ML inference)
         api_version=_API_VERSION,
         **_ssl_kwargs(settings),
     )

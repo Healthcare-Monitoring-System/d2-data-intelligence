@@ -57,9 +57,27 @@ class Settings(BaseSettings):
     kafka_ssl_certfile: str | None = None
     kafka_ssl_keyfile: str | None = None
 
-    # ML (member: ML track) — path to checkpoint or artifact registry URI
-    model_checkpoint_path: str = "./checkpoints/model.pt"
-    model_version: str = "dev"
+    # InfluxDB 2.x (optional) — high-frequency vitals; used when URL + token are set.
+    # Docker Compose sets http://influxdb:8086 inside the stack; on the host use http://127.0.0.1:8086.
+    influx_url: str | None = None
+    influx_org: str = "d2"
+    influx_bucket: str = "vitals"
+    influx_token: str | None = None
+
+    # ML (member: ML track) — paths to checkpoints or artifact registry URIs
+    # MLP: current risk level (0/1/2)
+    model_checkpoint_path: str = "./checkpoints/risk_level_mlp.pt"
+    # LSTM: future risk level 30 minutes ahead (set to empty string to disable)
+    model_lstm_checkpoint_path: str = "./checkpoints/risk_level_lstm_vitaldb.pt"
+    model_version: str = "0.1.0"
+
+    @property
+    def influx_configured(self) -> bool:
+        """True when the streaming worker should write vitals points to InfluxDB."""
+        return bool(
+            (self.influx_url or "").strip()
+            and (self.influx_token or "").strip()
+        )
 
     # Observability
     worker_metrics_enabled: bool = True
@@ -82,6 +100,9 @@ class Settings(BaseSettings):
         elif raw.startswith("postgres://"):
             self.database_url = "postgresql+asyncpg://" + raw.removeprefix("postgres://")
         return self
+
+    # Observability — port the worker exposes Prometheus metrics on. Set to 0 to disable.
+    worker_metrics_port: int = 8001
 
 
 @lru_cache
