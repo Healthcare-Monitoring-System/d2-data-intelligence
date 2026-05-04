@@ -259,15 +259,27 @@ create_d2_secret() {
     return
   fi
 
-  local db_user db_name db_password database_url influx_token
+  local db_user db_name db_password database_url influx_admin_user influx_admin_password influx_token
   db_user="${DB_USER:-d2}"
   db_name="${DB_NAME:-d2_vitals}"
   db_password="${DB_PASSWORD:-}"
+  influx_admin_user="${INFLUX_ADMIN_USER:-admin}"
+  influx_admin_password="${INFLUX_ADMIN_PASSWORD:-}"
   influx_token="${INFLUX_TOKEN:-}"
 
   if [[ -z "$db_password" ]]; then
     db_password="$(openssl rand -hex 16)"
     log "Generated a random database password for the Kubernetes secret"
+  fi
+
+  if [[ -z "$influx_admin_password" ]]; then
+    influx_admin_password="$(openssl rand -hex 16)"
+    log "Generated a random InfluxDB admin password for the Kubernetes secret"
+  fi
+
+  if [[ -z "$influx_token" ]]; then
+    influx_token="$(openssl rand -hex 32)"
+    log "Generated a random InfluxDB token for the Kubernetes secret"
   fi
 
   database_url="${DATABASE_URL:-postgresql+asyncpg://${db_user}:${db_password}@d2-postgres:5432/${db_name}}"
@@ -277,6 +289,8 @@ create_d2_secret() {
     --from-literal=DB_PASSWORD="$db_password" \
     --from-literal=DB_NAME="$db_name" \
     --from-literal=DATABASE_URL="$database_url" \
+    --from-literal=INFLUX_ADMIN_USER="$influx_admin_user" \
+    --from-literal=INFLUX_ADMIN_PASSWORD="$influx_admin_password" \
     --from-literal=INFLUX_TOKEN="$influx_token" \
     --dry-run=client -o yaml | kubectl apply -f -
 }

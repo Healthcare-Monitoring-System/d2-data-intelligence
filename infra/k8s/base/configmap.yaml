@@ -15,6 +15,6 @@ data:
   KAFKA_SECURITY_PROTOCOL: "SSL"
   MODEL_CHECKPOINT_PATH: "./checkpoints/model.pt"
   MODEL_VERSION: "0.1.0"
-  INFLUX_URL: ""
+  INFLUX_URL: "http://d2-influxdb:8086"
   INFLUX_ORG: "d2"
   INFLUX_BUCKET: "vitals"

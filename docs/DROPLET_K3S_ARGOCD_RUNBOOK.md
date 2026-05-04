@@ -273,7 +273,7 @@ Because the GHCR package is public, you do not need a `ghcr-pull-secret`. Kubern
 ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
 ```
 
-You still need the app secret because the API, worker, migration job, and Postgres need database credentials.
+You still need the app secret because the API, worker, migration job, Postgres, and InfluxDB need runtime credentials.
 
 For local Docker Compose, `.env.example` uses:
 
@@ -282,7 +282,9 @@ DATABASE_URL=postgresql+asyncpg://d2:d2_dev_password@localhost:5431/d2_vitals
 DB_USER=d2
 DB_PASSWORD=d2_dev_password
 DB_NAME=d2_vitals
-INFLUX_TOKEN=
+INFLUX_ADMIN_USER=admin
+INFLUX_ADMIN_PASSWORD=dev_influx_admin_change_me
+INFLUX_TOKEN=dev-influx-token-change-me
 ```
 
 For Kubernetes, do not use `localhost:5431`. That address means "connect to Postgres from your laptop or host machine." Inside Kubernetes, the API pod must connect to the Postgres Service:
@@ -300,13 +302,19 @@ postgresql+asyncpg://d2:d2_dev_password@d2-postgres:5432/d2_vitals
 Create or update the app secret:
 
 ```bash
+DB_PASSWORD='d2_dev_password'
+INFLUX_ADMIN_PASSWORD='dev_influx_admin_change_me'
+INFLUX_TOKEN="$(openssl rand -hex 32)"
+
 kubectl create secret generic d2-secrets \
   -n d2 \
   --from-literal=DB_USER=d2 \
-  --from-literal=DB_PASSWORD='d2_dev_password' \
+  --from-literal=DB_PASSWORD="$DB_PASSWORD" \
   --from-literal=DB_NAME=d2_vitals \
-  --from-literal=DATABASE_URL='postgresql+asyncpg://d2:d2_dev_password@d2-postgres:5432/d2_vitals' \
-  --from-literal=INFLUX_TOKEN='' \
+  --from-literal=DATABASE_URL="postgresql+asyncpg://d2:${DB_PASSWORD}@d2-postgres:5432/d2_vitals" \
+  --from-literal=INFLUX_ADMIN_USER=admin \
+  --from-literal=INFLUX_ADMIN_PASSWORD="$INFLUX_ADMIN_PASSWORD" \
+  --from-literal=INFLUX_TOKEN="$INFLUX_TOKEN" \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
@@ -317,6 +325,7 @@ API_HOST=0.0.0.0
 API_PORT=8000
 LOG_LEVEL=INFO
 PG_SSL_REQUIRED=false
+INFLUX_URL=http://d2-influxdb:8086
 INFLUX_ORG=d2
 INFLUX_BUCKET=vitals
 ```
@@ -612,12 +621,21 @@ Port-forward API:
 kubectl port-forward -n d2 svc/d2-api 8000:8000 --address 127.0.0.1
 ```
 
-In the same Droplet SSH session:
+Keep that command running. It will occupy the terminal and print messages like `Handling connection for 8000`.
+
+In a second Droplet SSH session, run:
 
 ```bash
 curl http://127.0.0.1:8000/live
 curl http://127.0.0.1:8000/ready
 curl http://127.0.0.1:8000/health
+```
+
+Or run the port-forward in the background:
+
+```bash
+kubectl port-forward -n d2 svc/d2-api 8000:8000 --address 127.0.0.1 >/tmp/d2-api-port-forward.log 2>&1 &
+curl http://127.0.0.1:8000/live
 ```
 
 Expected:
@@ -631,6 +649,8 @@ The `d2-api` Service is `ClusterIP`, so `curl http://SERVER_IP:8000/...` will no
 ## Step 12: Team Deployment Workflow After This
 
 After Argo CD is working, do not deploy by SSHing and running Docker Compose.
+Do not edit files directly on the server as the normal workflow.
+The server should pull from Git and Argo CD should apply the desired state.
 
 Use this flow:
 
@@ -643,12 +663,146 @@ GitHub Actions builds and pushes the latest image
 Argo CD syncs Kubernetes manifests automatically
 ```
 
+Team rules:
+
+- App/API/worker changes go through branches and pull requests.
+- Kubernetes manifest changes go through `infra/k8s/base` and Argo CD.
+- Database schema changes should be new migration files such as `src/d2/db/migrations/0002_add_table.sql`.
+- Do not change live tables manually unless the team agrees and records what changed.
+- Do not rerun destructive migrations on data you want to keep.
+- Do not commit real passwords, tokens, kubeconfigs, or private keys.
+
 Because the manifests use `latest`, Kubernetes may not restart pods from an image-only change unless the manifests changed too. If your code changed but the Kubernetes YAML did not, restart the deployments after the GitHub Action finishes:
 
 ```bash
 kubectl rollout restart deployment/d2-api -n d2
 kubectl rollout restart deployment/d2-worker -n d2
 ```
+
+Check the rollout:
+
+```bash
+kubectl rollout status deployment/d2-api -n d2 --timeout=5m
+kubectl rollout status deployment/d2-worker -n d2 --timeout=5m
+```
+
+## Step 13: SQL Access For The Team
+
+Team members need SSH access before they can use server-side Kubernetes or database tunnels.
+Do not share a server password. Prefer SSH keys.
+
+Basic SSH command:
+
+```bash
+ssh root@139.59.66.194
+```
+
+To grant someone access, ask them for their public key, usually `~/.ssh/id_ed25519.pub`, then add it on the server:
+
+```bash
+mkdir -p /root/.ssh
+chmod 700 /root/.ssh
+nano /root/.ssh/authorized_keys
+chmod 600 /root/.ssh/authorized_keys
+```
+
+Paste one public key per line. Do not ask teammates for private keys.
+For stronger isolation later, create separate Linux users instead of sharing `root`.
+
+Prefer using the API for application workflows. Use direct SQL for debugging, reporting, seed data, or planned database work.
+Do not open Postgres port `5432` publicly.
+
+The compact helper script is:
+
+```bash
+scripts/d2_server_access.sh status
+scripts/d2_server_access.sh api
+scripts/d2_server_access.sh postgres-shell
+scripts/d2_server_access.sh postgres-forward
+scripts/d2_server_access.sh postgres-creds
+scripts/d2_server_access.sh influx-forward
+scripts/d2_server_access.sh influx-creds
+```
+
+For Postgres GUI access, run this locally and keep it open:
+
+```bash
+scripts/d2_server_access.sh postgres-forward
+```
+
+In another local terminal, get the credentials:
+
+```bash
+scripts/d2_server_access.sh postgres-creds
+```
+
+Then connect the SQL client to host `127.0.0.1` and the printed port.
+
+For InfluxDB UI/API access, run this locally and keep it open:
+
+```bash
+scripts/d2_server_access.sh influx-forward
+```
+
+In another local terminal, get the InfluxDB URL, org, bucket, admin login, and token:
+
+```bash
+scripts/d2_server_access.sh influx-creds
+```
+
+Then open `http://127.0.0.1:18086` or use the printed token with an InfluxDB client.
+
+Option A: run `psql` inside the Postgres pod:
+
+```bash
+DB_USER=$(kubectl get secret d2-secrets -n d2 -o jsonpath='{.data.DB_USER}' | base64 -d)
+DB_NAME=$(kubectl get secret d2-secrets -n d2 -o jsonpath='{.data.DB_NAME}' | base64 -d)
+kubectl exec -it -n d2 d2-postgres-0 -- psql -U "$DB_USER" -d "$DB_NAME"
+```
+
+Useful SQL:
+
+```sql
+\dt
+SELECT COUNT(*) FROM patients;
+SELECT COUNT(*) FROM alerts;
+SELECT COUNT(*) FROM model_predictions;
+```
+
+Option B: port-forward Postgres for a local `psql` or GUI client.
+
+On the server:
+
+```bash
+kubectl port-forward -n d2 svc/d2-postgres 5432:5432 --address 127.0.0.1
+```
+
+In another SSH session on the server:
+
+```bash
+DB_USER=$(kubectl get secret d2-secrets -n d2 -o jsonpath='{.data.DB_USER}' | base64 -d)
+DB_PASSWORD=$(kubectl get secret d2-secrets -n d2 -o jsonpath='{.data.DB_PASSWORD}' | base64 -d)
+DB_NAME=$(kubectl get secret d2-secrets -n d2 -o jsonpath='{.data.DB_NAME}' | base64 -d)
+PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USER" -d "$DB_NAME"
+```
+
+For a laptop SQL GUI, keep the server-side `kubectl port-forward` running, then create an SSH tunnel from the laptop:
+
+```bash
+ssh -L 5432:127.0.0.1:5432 root@139.59.66.194
+```
+
+Connect the SQL client to:
+
+```text
+Host: 127.0.0.1
+Port: 5432
+Database: d2_vitals
+User: d2
+Password: value from d2-secrets
+```
+
+Only share database credentials with teammates who actually need SQL access.
 
 ## Troubleshooting
 

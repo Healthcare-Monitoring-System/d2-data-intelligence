@@ -237,13 +237,20 @@ argocd repo list
 Create the namespace and runtime secret before syncing the app:
 
 ```bash
+DB_PASSWORD='change-this-password'
+INFLUX_ADMIN_PASSWORD='change-this-influx-password'
+INFLUX_TOKEN="$(openssl rand -hex 32)"
+
 kubectl create namespace d2 --dry-run=client -o yaml | kubectl apply -f -
 kubectl create secret generic d2-secrets -n d2 \
   --from-literal=DB_USER=d2 \
-  --from-literal=DB_PASSWORD='change-this-password' \
+  --from-literal=DB_PASSWORD="$DB_PASSWORD" \
   --from-literal=DB_NAME=d2_vitals \
-  --from-literal=DATABASE_URL='postgresql+asyncpg://d2:change-this-password@d2-postgres:5432/d2_vitals' \
-  --from-literal=INFLUX_TOKEN=''
+  --from-literal=DATABASE_URL="postgresql+asyncpg://d2:${DB_PASSWORD}@d2-postgres:5432/d2_vitals" \
+  --from-literal=INFLUX_ADMIN_USER=admin \
+  --from-literal=INFLUX_ADMIN_PASSWORD="$INFLUX_ADMIN_PASSWORD" \
+  --from-literal=INFLUX_TOKEN="$INFLUX_TOKEN" \
+  --dry-run=client -o yaml | kubectl apply -f -
 ```
 
 Check it exists:
@@ -252,7 +259,7 @@ Check it exists:
 kubectl get secret d2-secrets -n d2
 ```
 
-Keep the password value consistent in `DB_PASSWORD` and `DATABASE_URL`.
+Keep the Postgres password value consistent in `DB_PASSWORD` and `DATABASE_URL`.
 
 ## Step 9: Apply The Argo CD Application
 
@@ -346,6 +353,24 @@ Then open:
 http://127.0.0.1:8000/live
 http://127.0.0.1:8000/health
 http://127.0.0.1:8000/ready
+```
+
+Port-forward InfluxDB from the EC2 instance:
+
+```bash
+kubectl port-forward svc/d2-influxdb -n d2 8086:8086 --address 127.0.0.1
+```
+
+From your laptop, use an SSH tunnel:
+
+```bash
+ssh -i /path/to/key.pem -L 8086:127.0.0.1:8086 ubuntu@EC2_PUBLIC_IP
+```
+
+Then open:
+
+```text
+http://127.0.0.1:8086
 ```
 
 ## Step 12: Routine Operations

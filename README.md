@@ -37,8 +37,9 @@ uvicorn d2.api.app:app --reload --host 0.0.0.0 --port 8000
 ```
 
 - Open `http://127.0.0.1:8000/docs` for OpenAPI.
-- `GET /health` should return `{"status":"ok",...}`.
+- `GET /live` confirms the API process is running.
 - `GET /ready` confirms the API can reach the database (`503` → fix `DATABASE_URL` / TLS / network).
+- `GET /health` checks broader dependencies and may return `503` until Kafka / optional services are configured.
 
 Streaming stack (Kafka worker, certs): see **`Kafka stream and database/HOW_TO_RUN.md`**.
 
