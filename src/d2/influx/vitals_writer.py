@@ -2,7 +2,8 @@
 Write scored vitals to InfluxDB 2.x (one point per reading).
 
 Measurement: ``vitals``. Tags: ``device_id``, optional ``patient_id``.
-Fields mirror ``vitals_readings`` / worker ``db_row`` plus ``reading_id`` for Postgres correlation.
+Fields mirror the worker ``db_row`` dict. ``reading_id`` is kept as an optional tag for
+future Postgres correlation but is no longer required (vitals_readings table removed).
 
 No-op when ``Settings.influx_configured`` is false. Write failures are logged and do not fail Kafka processing.
 """

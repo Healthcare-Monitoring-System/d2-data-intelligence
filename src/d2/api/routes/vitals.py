@@ -1,9 +1,9 @@
 """
 Vitals REST endpoints — primary contract for D3.
 
-The worker writes to the same `vitals_readings` and `alerts` tables, so these
-endpoints are read-only views over its output. Keep response shapes aligned
-with `docs/INTEGRATION_D3.md`.
+Time-series readings live in InfluxDB; Postgres holds model_predictions and
+alert snapshots. These endpoints are read-only views over that output.
+Keep response shapes aligned with ``docs/INTEGRATION_D3.md``.
 """
 
 from __future__ import annotations
@@ -58,6 +58,7 @@ async def get_alerts(
     resolved: list[LegacyAlert] = []
     for r in rows:
         d = dict(r)
+        # Remove columns not part of LegacyAlert (patient join extras).
         for k in ("patient_id", "patient_full_name"):
             d.pop(k, None)
         d["severity"] = normalized_legacy_severity(d.get("severity"))

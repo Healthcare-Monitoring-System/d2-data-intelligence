@@ -8,7 +8,7 @@ and avoids fighting async ORM identity-map quirks. Schema lives in
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import text
@@ -124,9 +124,10 @@ _LIST_ALERTS = text(
                 THEN 'warning'
                 ELSE 'warning' END AS severity,
            a.reason, a.acknowledged,
-           p.full_name AS patient_full_name
+           COALESCE(u.first_name || ' ' || u.last_name, '') AS patient_full_name
     FROM alerts a
     LEFT JOIN patients p ON p.id = a.patient_id
+    LEFT JOIN users u ON u.id = p.user_id
     WHERE (CAST(:device_id AS TEXT) IS NULL OR a.device_id = CAST(:device_id AS TEXT))
     ORDER BY a.ts DESC
     LIMIT :limit
@@ -211,12 +212,21 @@ async def list_alerts(
 
 _SELECT_ALL_PATIENTS = text(
     """
-    SELECT id, full_name, date_of_birth, gender, notes,
-           email, contact_number, avatar_url,
-           admitted_at, discharged_at,
-           created_at, updated_at
-    FROM patients
-    ORDER BY id
+    SELECT p.id,
+           COALESCE(u.first_name || ' ' || u.last_name, '') AS full_name,
+           u.birth_day          AS date_of_birth,
+           u.gender::TEXT       AS gender,
+           NULL::TEXT           AS notes,
+           u.email,
+           u.contact_no         AS contact_number,
+           u.avatar_url,
+           p.admitted_at,
+           p.discharged_at,
+           p.created_at,
+           p.updated_at
+    FROM patients p
+    LEFT JOIN users u ON u.id = p.user_id
+    ORDER BY p.id
     """
 )
 
@@ -230,9 +240,11 @@ _SELECT_CURRENT_DEVICES_FOR_PATIENT = text(
 
 _SELECT_PRIMARY_DOCTOR = text(
     """
-    SELECT u.id AS doctor_id, u.display_name
+    SELECT d.doctor_id,
+           u.first_name || ' ' || u.last_name AS display_name
     FROM care_team ct
-    JOIN users u ON u.id = ct.doctor_id
+    JOIN doctor d ON d.doctor_id = ct.doctor_id
+    JOIN users u ON u.id = d.user_id
     WHERE ct.patient_id = :patient_id
     ORDER BY CASE WHEN ct.relationship = 'primary' THEN 0 ELSE 1 END, ct.doctor_id
     LIMIT 1
@@ -253,6 +265,18 @@ _ASSIGNED_PATIENT_FOR_DEVICE = text(
     SELECT pda.patient_id
     FROM patient_device_assignments pda
     WHERE pda.device_id = :device_id AND pda.valid_to IS NULL
+    LIMIT 1
+    """
+)
+
+_FETCH_DEMOGRAPHICS_FOR_DEVICE = text(
+    """
+    SELECT u.birth_day, u.gender::text AS gender
+    FROM patient_device_assignments pda
+    JOIN patients pat ON pat.id = pda.patient_id
+    LEFT JOIN users u ON u.id = pat.user_id
+    WHERE pda.device_id = :device_id AND pda.valid_to IS NULL
+    ORDER BY pda.valid_from DESC
     LIMIT 1
     """
 )
@@ -294,9 +318,10 @@ _LIST_ALERTS_LIVE = text(
                 THEN 'warning'
                 ELSE 'warning' END AS severity,
            a.reason, a.acknowledged,
-           p.full_name AS patient_full_name
+           COALESCE(u.first_name || ' ' || u.last_name, '') AS patient_full_name
     FROM alerts a
     LEFT JOIN patients p ON p.id = a.patient_id
+    LEFT JOIN users u ON u.id = p.user_id
     ORDER BY a.ts DESC
     LIMIT :limit
     """
@@ -366,12 +391,21 @@ async def fetch_latest_overall_from_devices(
 async def fetch_patient_by_id(session: AsyncSession, patient_id: int) -> dict[str, Any] | None:
     stmt = text(
         """
-        SELECT id, full_name, date_of_birth, gender, notes,
-               email, contact_number, avatar_url,
-               admitted_at, discharged_at,
-               created_at, updated_at
-        FROM patients
-        WHERE id = :patient_id
+        SELECT p.id,
+               COALESCE(u.first_name || ' ' || u.last_name, '') AS full_name,
+               u.birth_day          AS date_of_birth,
+               u.gender::TEXT       AS gender,
+               NULL::TEXT           AS notes,
+               u.email,
+               u.contact_no         AS contact_number,
+               u.avatar_url,
+               p.admitted_at,
+               p.discharged_at,
+               p.created_at,
+               p.updated_at
+        FROM patients p
+        LEFT JOIN users u ON u.id = p.user_id
+        WHERE p.id = :patient_id
         """
     )
     result = await session.execute(stmt, {"patient_id": patient_id})
@@ -404,6 +438,51 @@ async def fetch_assigned_patient_for_device(session: AsyncSession, device_id: st
     if row is None or row["patient_id"] is None:
         return None
     return int(row["patient_id"])
+
+
+def _age_years_from_birth_day(bd: date | datetime | None) -> int | None:
+    if bd is None:
+        return None
+    if isinstance(bd, datetime):
+        bd = bd.date()
+    if not isinstance(bd, date):
+        return None
+    today = date.today()
+    return today.year - bd.year - ((today.month, today.day) < (bd.month, bd.day))
+
+
+def _gender_to_num_live(gender: Any) -> int | None:
+    if gender is None:
+        return None
+    g = str(gender).strip().lower()
+    if g in {"f", "female"}:
+        return 0
+    if g in {"m", "male"}:
+        return 1
+    return None
+
+
+async def fetch_demographics_for_device(session: AsyncSession, device_id: str) -> dict[str, Any]:
+    """Age and gender for scoring: device → active assignment → patient → user.
+
+    Returns ``age`` (full years), ``gender`` (``male`` / ``female`` or None),
+    ``gender_num`` (0 / 1 / None) for LSTM static inputs. All None if unassigned
+    or the patient has no linked user row.
+    """
+    result = await session.execute(_FETCH_DEMOGRAPHICS_FOR_DEVICE, {"device_id": device_id})
+    row = result.mappings().first()
+    if row is None:
+        return {"age": None, "gender": None, "gender_num": None}
+    birth_day = row.get("birth_day")
+    gender_raw = row.get("gender")
+    age = _age_years_from_birth_day(birth_day)
+    gender_num = _gender_to_num_live(gender_raw)
+    gender: str | None = None
+    if gender_num == 0:
+        gender = "female"
+    elif gender_num == 1:
+        gender = "male"
+    return {"age": age, "gender": gender, "gender_num": gender_num}
 
 
 async def fetch_device_last_seen(session: AsyncSession, device_id: str) -> datetime | None:
@@ -459,6 +538,37 @@ _INSERT_PREDICTION = text(
     RETURNING id
     """
 )
+
+_PREDICTION_EXISTS_FOR_DEVICE_MODEL = text(
+    """
+    SELECT EXISTS (
+        SELECT 1 FROM model_predictions
+        WHERE device_id = :device_id
+          AND model_name = :model_name
+          AND prediction_horizon_minutes = :horizon
+        LIMIT 1
+    )
+    """
+)
+
+
+async def prediction_exists_for_device_model(
+    session: AsyncSession,
+    *,
+    device_id: str,
+    model_name: str,
+    horizon_minutes: int,
+) -> bool:
+    """True if Postgres already has at least one row for this device + model + horizon."""
+    result = await session.execute(
+        _PREDICTION_EXISTS_FOR_DEVICE_MODEL,
+        {
+            "device_id": device_id,
+            "model_name": model_name,
+            "horizon": horizon_minutes,
+        },
+    )
+    return bool(result.scalar_one())
 
 
 async def insert_prediction(

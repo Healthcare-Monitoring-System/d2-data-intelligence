@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     # LSTM: future risk level 30 minutes ahead (set to empty string to disable)
     model_lstm_checkpoint_path: str = "./checkpoints/risk_level_lstm_vitaldb.pt"
     model_version: str = "0.1.0"
+    # Worker: insert into model_predictions when risk_level changes, and at least this
+    # often (seconds) while the level is unchanged. Set to 0 for change-only (no heartbeat).
+    model_prediction_snapshot_interval_sec: int = 3600
 
     @property
     def influx_configured(self) -> bool:

@@ -1,4 +1,4 @@
-"""Vitals API routes for D3 (`/api/patients/...`) — Postgres ``vitals_readings``."""
+"""Vitals API routes for D3 (`/api/patients/...`) — latest risk from ``model_predictions``."""
 
 from __future__ import annotations
 

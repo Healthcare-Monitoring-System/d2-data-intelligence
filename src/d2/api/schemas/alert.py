@@ -66,18 +66,25 @@ class AcknowledgeAlertResponse(BaseModel):
 
 
 class LegacyAlert(BaseModel):
-    """Legacy alert schema for v1 API (database schema).
+    """v1 alert schema matching the ``alerts`` table (no vitals_readings in Postgres).
 
-    This matches the vitals_readings alerts table structure used by the v1 endpoints.
-    Different from LiveAlert which is for D3 integration.
+    Vitals snapshot columns capture the sensor state at the moment the alert fired.
+    ``severity`` is derived from the hr/spo2/temp status columns in the query layer.
     """
 
     id: int = Field(..., description="Alert ID from database")
     device_id: str = Field(..., description="Device ID, e.g. 'device_1'")
     ts: datetime = Field(..., description="Timestamp when alert triggered")
-    severity: Literal["critical", "warning", "info"] = Field(..., description="Alert severity")
+    severity: Literal["critical", "warning", "info"] = Field(..., description="Derived severity")
     reason: str = Field(..., description="Reason for alert, e.g. 'spo2<90'")
-    payload: dict = Field(..., description="Additional alert data")
     acknowledged: bool = Field(default=False, description="Whether alert acknowledged")
+    pulse: Optional[int] = Field(None, description="Heart rate at alert time (bpm)")
+    blood_oxygen: Optional[float] = Field(None, description="SpO2 at alert time (%)")
+    temperature: Optional[float] = Field(None, description="Temperature at alert time (°C)")
+    is_falling: bool = Field(default=False, description="Fall detected at alert time")
+    is_moving: bool = Field(default=False, description="Motion detected at alert time")
+    hr_status: Optional[str] = Field(None, description="HR vital_status at alert time")
+    spo2_status: Optional[str] = Field(None, description="SpO2 vital_status at alert time")
+    temp_status: Optional[str] = Field(None, description="Temp vital_status at alert time")
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
