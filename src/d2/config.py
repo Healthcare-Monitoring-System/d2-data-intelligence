@@ -11,6 +11,7 @@ Members: extend Settings with fields your service needs; keep defaults safe for 
 from __future__ import annotations
 
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import Self
 
@@ -40,7 +41,7 @@ class Settings(BaseSettings):
     # API
     api_host: str = "0.0.0.0"
     api_port: int = 8000
-    log_level: str = "INFO"
+    log_level: str = "DEBUG"
 
     # PostgreSQL (member: DB track)
     database_url: str = "postgresql+asyncpg://d2:d2@localhost:5432/d2_vitals"
@@ -60,6 +61,10 @@ class Settings(BaseSettings):
     # ML (member: ML track) — path to checkpoint or artifact registry URI
     model_checkpoint_path: str = "./checkpoints/model.pt"
     model_version: str = "dev"
+
+    # Auth — OIDC/PKCE session management (session_id stored in secure cookie)
+    session_secret_key: str = os.getenv("SESSION_SECRET_KEY", "dev-key-not-secure")  # MUST override in production
+    cors_allow_origins: str = os.getenv("CORS_ALLOW_ORIGINS", "http://localhost:3000")  # Comma-separated list
 
     @model_validator(mode="after")
     def ensure_asyncpg_driver_in_database_url(self) -> Self:
