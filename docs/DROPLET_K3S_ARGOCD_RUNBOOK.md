@@ -92,11 +92,15 @@ ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
 ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-<commit-sha>
 ```
 
-When you push a Git tag like `v0.1.0`, it also pushes:
+The Kubernetes manifests use `latest`, so for normal team development you do not need to change image tags every commit.
+
+When you push a Git tag like `v0.1.0`, the workflow also pushes:
 
 ```text
 ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.0
 ```
+
+Tagged images are optional. Use them later for formal releases.
 
 You can also run it manually from GitHub:
 
@@ -104,19 +108,18 @@ You can also run it manually from GitHub:
 GitHub repo -> Actions -> Build and Push GHCR Image -> Run workflow
 ```
 
-Use `image_tag` if you want an extra tag like:
+Use `image_tag` only if you want an extra optional tag like:
 
 ```text
 0.1.0
 ```
 
-For the first release, create and push a tag from your local machine:
+For normal deployment, just commit and push to `main`:
 
 ```bash
 git checkout main
 git pull origin main
-git tag v0.1.0
-git push origin v0.1.0
+git push origin main
 ```
 
 Then check:
@@ -140,7 +143,7 @@ Read and write permissions
 
 The workflow uses `GITHUB_TOKEN`, so you do not need to create a Docker Hub account or a Docker Hub token.
 
-## Step 3: Edit Kubernetes Image Names
+## Step 3: Check Kubernetes Image Names
 
 In these files:
 
@@ -153,16 +156,18 @@ infra/k8s/base/migrate-job.yaml
 Replace:
 
 ```text
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
+```
+
+Only replace it if you intentionally want a fixed release tag, for example:
+
+```text
 ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.0
 ```
 
-with your pushed image tag when you release a newer version, for example:
+For the default setup, leave it as `latest`.
 
-```text
-ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.1
-```
-
-Commit and push:
+Commit and push only if you changed these files:
 
 ```bash
 git add infra/k8s/base
@@ -256,43 +261,73 @@ ssh -L 8080:127.0.0.1:8080 root@SERVER_IP
 
 ## Step 7: Create The D2 Namespace And Secret
 
-Create namespace:
+Create the namespace:
 
 ```bash
-kubectl create namespace d2
+kubectl create namespace d2 --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Create the GHCR image pull secret if the GHCR package is private. Use a GitHub token that can read packages:
+Because the GHCR package is public, you do not need a `ghcr-pull-secret`. Kubernetes can pull this image without registry credentials:
 
-```bash
-kubectl create secret docker-registry ghcr-pull-secret \
-  -n d2 \
-  --docker-server=ghcr.io \
-  --docker-username=YOUR_GITHUB_USERNAME \
-  --docker-password=YOUR_GITHUB_TOKEN \
-  --docker-email=YOUR_EMAIL
+```text
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
 ```
 
-Create the app secret. Replace the password values first:
+You still need the app secret because the API, worker, migration job, and Postgres need database credentials.
+
+For local Docker Compose, `.env.example` uses:
+
+```env
+DATABASE_URL=postgresql+asyncpg://d2:d2_dev_password@localhost:5431/d2_vitals
+DB_USER=d2
+DB_PASSWORD=d2_dev_password
+DB_NAME=d2_vitals
+INFLUX_TOKEN=
+```
+
+For Kubernetes, do not use `localhost:5431`. That address means "connect to Postgres from your laptop or host machine." Inside Kubernetes, the API pod must connect to the Postgres Service:
+
+```text
+d2-postgres:5432
+```
+
+So the Kubernetes database URL becomes:
+
+```text
+postgresql+asyncpg://d2:d2_dev_password@d2-postgres:5432/d2_vitals
+```
+
+Create or update the app secret:
 
 ```bash
 kubectl create secret generic d2-secrets \
   -n d2 \
   --from-literal=DB_USER=d2 \
-  --from-literal=DB_PASSWORD='CHANGE_THIS_PASSWORD' \
+  --from-literal=DB_PASSWORD='d2_dev_password' \
   --from-literal=DB_NAME=d2_vitals \
-  --from-literal=DATABASE_URL='postgresql+asyncpg://d2:CHANGE_THIS_PASSWORD@d2-postgres:5432/d2_vitals' \
-  --from-literal=INFLUX_TOKEN=''
+  --from-literal=DATABASE_URL='postgresql+asyncpg://d2:d2_dev_password@d2-postgres:5432/d2_vitals' \
+  --from-literal=INFLUX_TOKEN='' \
+  --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Check it exists:
+The values below are already handled by `infra/k8s/base/configmap.yaml`, so they do not need to be added to `d2-secrets`:
+
+```env
+API_HOST=0.0.0.0
+API_PORT=8000
+LOG_LEVEL=INFO
+PG_SSL_REQUIRED=false
+INFLUX_ORG=d2
+INFLUX_BUCKET=vitals
+```
+
+Check the secret exists:
 
 ```bash
-kubectl get secret ghcr-pull-secret -n d2
 kubectl get secret d2-secrets -n d2
 ```
 
-Important: these secrets are created manually so real tokens and passwords do not go into Git.
+Important: this secret is created manually so real passwords do not go into Git. For a demo, `d2_dev_password` is acceptable. For a shared or public server, change it to a stronger password and use the same password in both `DB_PASSWORD` and `DATABASE_URL`.
 
 ## Step 8: Edit The Argo CD Application
 
@@ -416,13 +451,16 @@ developer creates branch
 developer pushes branch
 team reviews PR
 merge into main
-build and push new Docker image tag
-update Kubernetes manifest image tag
-push manifest update
-Argo CD syncs automatically
+GitHub Actions builds and pushes the latest image
+Argo CD syncs Kubernetes manifests automatically
 ```
 
-For now, image tag updates are manual. Later you can add GitHub Actions to build images automatically.
+Because the manifests use `latest`, Kubernetes may not restart pods from an image-only change unless the manifests changed too. If your code changed but the Kubernetes YAML did not, restart the deployments after the GitHub Action finishes:
+
+```bash
+kubectl rollout restart deployment/d2-api -n d2
+kubectl rollout restart deployment/d2-worker -n d2
+```
 
 ## Troubleshooting
 

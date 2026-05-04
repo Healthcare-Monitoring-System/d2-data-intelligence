@@ -7,12 +7,10 @@ spec:
   template:
     spec:
       restartPolicy: Never
-      imagePullSecrets:
-        - name: ghcr-pull-secret
       containers:
         - name: migrate
-          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.1
-          imagePullPolicy: IfNotPresent
+          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
+          imagePullPolicy: Always
           command:
             - python
             - -m
