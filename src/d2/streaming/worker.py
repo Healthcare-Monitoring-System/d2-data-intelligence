@@ -214,8 +214,6 @@ def _process_one(
     if model is not None:
         try:
             score = inference.score_window(features, model) or {}
-            if score:
-                ANOMALY_RESULTS.labels(status=score.get("overall_status", "unknown")).inc()
         except Exception:
             log.exception("score_window failed; falling back to thresholds")
             MESSAGES_FAILED.labels(
