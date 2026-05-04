@@ -73,7 +73,7 @@ class Settings(BaseSettings):
 
     @property
     def influx_configured(self) -> bool:
-        """True when worker/API should talk to Influx (write/query client not required yet)."""
+        """True when the streaming worker should write vitals points to InfluxDB."""
         return bool(
             (self.influx_url or "").strip()
             and (self.influx_token or "").strip()

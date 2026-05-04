@@ -19,6 +19,11 @@ x-app-environment: &app-environment
   KAFKA_TOPIC_ALERTS: ${KAFKA_TOPIC_ALERTS:-alerts}
   KAFKA_CONSUMER_GROUP: ${KAFKA_CONSUMER_GROUP:-d2-scoring-workers}
   KAFKA_SECURITY_PROTOCOL: ${KAFKA_SECURITY_PROTOCOL:-PLAINTEXT}
+  # Aiven mTLS certs — paths relative to /app (mounted at infra/certs in worker).
+  # Leave empty when using local PLAINTEXT Kafka (KAFKA_SECURITY_PROTOCOL=PLAINTEXT).
+  KAFKA_SSL_CAFILE: ${KAFKA_SSL_CAFILE:-}
+  KAFKA_SSL_CERTFILE: ${KAFKA_SSL_CERTFILE:-}
+  KAFKA_SSL_KEYFILE: ${KAFKA_SSL_KEYFILE:-}
 
   # ML
   MODEL_CHECKPOINT_PATH: ${MODEL_CHECKPOINT_PATH:-./checkpoints/model.pt}
@@ -144,6 +149,8 @@ services:
     volumes:
       - ./src:/app/src:ro
       - ./checkpoints:/app/checkpoints
+      # Aiven (SSL) Kafka: mount D1 certs so paths like infra/certs/ca.pem exist under /app (see .env.example).
+      - ./infra/certs:/app/infra/certs:ro
     networks:
       - d2-network
     command: python -m d2.streaming.worker

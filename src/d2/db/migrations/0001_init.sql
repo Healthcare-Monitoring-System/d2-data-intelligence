@@ -1,9 +1,41 @@
 -- =============================================================================
 -- Greenfield schema — PostgreSQL 14+ (TIMESTAMPTZ, IDENTITY).
 -- Postgres only (no vitals_readings — time series live in InfluxDB).
--- Run on an EMPTY database.
+--
+-- DESTRUCTIVE: each run drops the tables/types listed below (plus legacy D2
+-- names) and recreates them. All data in those objects is lost. Intended for
+-- local Docker / empty dev databases — not for production with live data.
 -- =============================================================================
 
+-- ---------------------------------------------------------------------------
+-- Tear down — children first (FK-safe), then enum types
+-- ---------------------------------------------------------------------------
+DROP TABLE IF EXISTS alert_notifications CASCADE;
+DROP TABLE IF EXISTS assign_req CASCADE;
+DROP TABLE IF EXISTS audit_events CASCADE;
+DROP TABLE IF EXISTS clinician_notes CASCADE;
+DROP TABLE IF EXISTS model_predictions CASCADE;
+DROP TABLE IF EXISTS model_runs CASCADE;
+DROP TABLE IF EXISTS alerts CASCADE;
+DROP TABLE IF EXISTS care_team CASCADE;
+DROP TABLE IF EXISTS patient_device_assignments CASCADE;
+DROP TABLE IF EXISTS patient_consents CASCADE;
+DROP TABLE IF EXISTS vitals_readings CASCADE;
+DROP TABLE IF EXISTS doctor CASCADE;
+DROP TABLE IF EXISTS doctors CASCADE;
+DROP TABLE IF EXISTS patients CASCADE;
+DROP TABLE IF EXISTS users CASCADE;
+DROP TABLE IF EXISTS devices CASCADE;
+DROP TABLE IF EXISTS organizations CASCADE;
+
+DROP TYPE IF EXISTS assign_request_status CASCADE;
+DROP TYPE IF EXISTS audit_action_category CASCADE;
+DROP TYPE IF EXISTS care_relationship CASCADE;
+DROP TYPE IF EXISTS connection_status_enum CASCADE;
+DROP TYPE IF EXISTS device_type_enum CASCADE;
+DROP TYPE IF EXISTS gender_enum CASCADE;
+DROP TYPE IF EXISTS vital_status CASCADE;
+DROP TYPE IF EXISTS user_role CASCADE;
 
 -- ---------------------------------------------------------------------------
 -- ENUM types

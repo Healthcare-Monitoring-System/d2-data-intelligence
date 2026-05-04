@@ -20,6 +20,10 @@ docker compose up -d
 
 **Note:** After the first `influxdb` container init, changing `DOCKER_INFLUXDB_INIT_*` does nothing until you remove the **`influxdb_data`** volume (`docker compose down -v` — destructive for local Influx data).
 
+### Aiven Kafka + SSL from the `worker` container
+
+The worker reads **`KAFKA_SSL_*`** paths relative to the repo root (inside Docker that is **`/app`**). Put Aiven’s **`ca.pem`**, **`service.cert`**, and **`service.key`** under **`infra/certs/`** on the host. Compose mounts **`./infra/certs` → `/app/infra/certs`** on the worker so **`infra/certs/ca.pem`** resolves correctly. Without those files, TLS fails with *certificate verify failed / self-signed certificate*.
+
 ### If `d2-kafka` fails or stays unhealthy
 
 1. **Docker Desktop → Settings → Resources:** give at least **~6 GB RAM** (Kafka + ZK + Postgres + Influx are heavy).
