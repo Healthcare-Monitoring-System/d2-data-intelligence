@@ -57,12 +57,27 @@ class Settings(BaseSettings):
     kafka_ssl_certfile: str | None = None
     kafka_ssl_keyfile: str | None = None
 
+    # InfluxDB 2.x (optional) — high-frequency vitals; used when URL + token are set.
+    # Docker Compose sets http://influxdb:8086 inside the stack; on the host use http://127.0.0.1:8086.
+    influx_url: str | None = None
+    influx_org: str = "d2"
+    influx_bucket: str = "vitals"
+    influx_token: str | None = None
+
     # ML (member: ML track) — paths to checkpoints or artifact registry URIs
     # MLP: current risk level (0/1/2)
     model_checkpoint_path: str = "./checkpoints/risk_level_mlp.pt"
     # LSTM: future risk level 30 minutes ahead (set to empty string to disable)
     model_lstm_checkpoint_path: str = "./checkpoints/risk_level_lstm_vitaldb.pt"
     model_version: str = "0.1.0"
+
+    @property
+    def influx_configured(self) -> bool:
+        """True when worker/API should talk to Influx (write/query client not required yet)."""
+        return bool(
+            (self.influx_url or "").strip()
+            and (self.influx_token or "").strip()
+        )
 
     @model_validator(mode="after")
     def ensure_asyncpg_driver_in_database_url(self) -> Self:
