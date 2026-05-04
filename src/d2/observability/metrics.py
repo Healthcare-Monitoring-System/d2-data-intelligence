@@ -1,14 +1,30 @@
 """
-Prometheus metrics for the streaming worker (and, later, the API).
-
-The API doesn't expose `/metrics` yet. For now the worker just records into the
-default registry; a future sidecar or `prometheus_client.start_http_server`
-call can publish them.
+Prometheus metrics for the API and streaming worker.
 """
 
 from __future__ import annotations
 
 from prometheus_client import Counter, Histogram
+
+# API metrics
+API_REQUESTS_TOTAL = Counter(
+    "d2_api_requests_total",
+    "Total HTTP requests received by the API.",
+    labelnames=("method", "path"),
+)
+
+API_ERRORS_TOTAL = Counter(
+    "d2_api_errors_total",
+    "Total API responses with 5xx status codes.",
+    labelnames=("method", "path", "status"),
+)
+
+API_RESPONSE_SECONDS = Histogram(
+    "d2_api_response_seconds",
+    "Time spent handling API requests.",
+    labelnames=("method", "path"),
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
+)
 
 MESSAGES_PROCESSED = Counter(
     "d2_kafka_messages_processed_total",
@@ -22,10 +38,40 @@ MESSAGES_FAILED = Counter(
     labelnames=("topic", "stage"),
 )
 
+VITALS_RECEIVED = Counter(
+    "d2_vitals_received_total",
+    "Number of vitals messages accepted for processing.",
+    labelnames=("topic",),
+)
+
+VITALS_REJECTED = Counter(
+    "d2_vitals_rejected_total",
+    "Number of vitals messages rejected as invalid.",
+    labelnames=("topic", "reason"),
+)
+
 ALERTS_EMITTED = Counter(
     "d2_alerts_emitted_total",
     "Alerts written to Postgres + the alerts Kafka topic.",
     labelnames=("severity",),
+)
+
+ALERT_DELIVERY_ATTEMPTS = Counter(
+    "d2_alert_delivery_attempts_total",
+    "Attempts to deliver alerts to Kafka.",
+    labelnames=("topic",),
+)
+
+ALERT_DELIVERY_FAILURES = Counter(
+    "d2_alert_delivery_failures_total",
+    "Failed attempts to deliver alerts to Kafka.",
+    labelnames=("topic",),
+)
+
+ANOMALY_RESULTS = Counter(
+    "d2_anomaly_results_total",
+    "Number of anomaly scoring results produced by the model.",
+    labelnames=("status",),
 )
 
 PROCESSING_SECONDS = Histogram(
