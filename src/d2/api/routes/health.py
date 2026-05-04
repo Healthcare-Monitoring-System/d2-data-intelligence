@@ -108,12 +108,17 @@ async def _check_keycloak(url: str) -> bool:
         return False
 
 
+def _check_kafka_connection(host: str, port: int) -> None:
+    with socket.create_connection((host, port), 2):
+        pass
+
+
 async def _check_kafka(bootstrap_servers: str) -> bool:
     host, port = _first_bootstrap(bootstrap_servers)
     if host is None or port is None:
         return False
     try:
-        await asyncio.to_thread(socket.create_connection, (host, port), 2)
+        await asyncio.to_thread(_check_kafka_connection, host, port)
         return True
     except OSError as exc:
         log.warning("health Kafka check failed: %s", exc)
