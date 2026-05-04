@@ -25,9 +25,11 @@ x-app-environment: &app-environment
   KAFKA_SSL_CERTFILE: ${KAFKA_SSL_CERTFILE:-}
   KAFKA_SSL_KEYFILE: ${KAFKA_SSL_KEYFILE:-}
 
-  # ML
-  MODEL_CHECKPOINT_PATH: ${MODEL_CHECKPOINT_PATH:-./checkpoints/model.pt}
+  # ML — defaults match src/d2/config.py (risk_level_*.pt in repo checkpoints/)
+  MODEL_CHECKPOINT_PATH: ${MODEL_CHECKPOINT_PATH:-./checkpoints/risk_level_mlp.pt}
+  MODEL_LSTM_CHECKPOINT_PATH: ${MODEL_LSTM_CHECKPOINT_PATH:-./checkpoints/risk_level_lstm_vitaldb.pt}
   MODEL_VERSION: ${MODEL_VERSION:-0.1.0}
+  MODEL_PREDICTION_SNAPSHOT_INTERVAL_SEC: ${MODEL_PREDICTION_SNAPSHOT_INTERVAL_SEC:-3600}
 
   # InfluxDB 2.x — from inside containers use hostname `influxdb`; on the host use localhost:${INFLUX_PORT:-8086}
   INFLUX_URL: ${INFLUX_URL:-http://influxdb:8086}

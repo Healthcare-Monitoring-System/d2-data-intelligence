@@ -11,7 +11,9 @@ Live path:
        -> d2.features.vitals_window.build_feature_row
        -> d2.models.inference.score_window (MLP; graceful fallback: threshold-only)
        -> optional d2.models.inference.score_sequence (LSTM) with same age / sex
-       -> InfluxDB (optional) + Postgres ``model_predictions`` + Kafka ``vitals.scored``
+       -> InfluxDB (optional) + Postgres ``model_predictions`` (throttled: risk_level change,
+          periodic snapshot, or seed row if none exists yet for device+model; MLP falls back
+          to threshold level when checkpoint missing) + Kafka ``vitals.scored``
        -> on critical / fall: Postgres ``alerts`` + Kafka ``alerts``
 
 Run:
@@ -25,12 +27,12 @@ import logging
 import signal
 import time
 from collections import defaultdict, deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from kafka.errors import CommitFailedError
 
-from d2.config import Settings, get_settings
+from d2.config import Settings, get_settings, resolve_repo_relative_path
 from d2.db.connection import get_session_maker
 from d2.db import repository
 from d2.influx import VitalsInfluxWriter, maybe_vitals_influx_writer
@@ -57,6 +59,93 @@ _HISTORY_MAXLEN = 4000
 # Demographics from Postgres — refresh periodically so assignment / profile edits propagate.
 _DEMOGRAPHICS_CACHE_TTL_SEC = 900.0
 _demo_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+# (device_id, model_name, horizon_minutes) -> (last_persisted_risk_level, last_persisted_at UTC)
+_prediction_persist_state: dict[tuple[str, str, int], tuple[int | None, datetime]] = {}
+# Keys we've confirmed already have ≥1 row in Postgres this process (skips repeated EXISTS).
+_prediction_db_nonempty: set[tuple[str, str, int]] = set()
+
+
+def _norm_risk_level(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _prediction_insert_needed(
+    key: tuple[str, str, int],
+    new_risk_level: int | None,
+    snapshot_interval_sec: int,
+) -> bool:
+    """True when we should INSERT a model_predictions row (change or heartbeat)."""
+    now = datetime.now(timezone.utc)
+    prev = _prediction_persist_state.get(key)
+    if prev is None:
+        return True
+    last_level, last_at = prev
+    if last_level != new_risk_level:
+        return True
+    if snapshot_interval_sec > 0 and (now - last_at) >= timedelta(seconds=snapshot_interval_sec):
+        return True
+    return False
+
+
+def _prediction_mark_persisted(key: tuple[str, str, int], new_risk_level: int | None) -> None:
+    _prediction_persist_state[key] = (_norm_risk_level(new_risk_level), datetime.now(timezone.utc))
+    _prediction_db_nonempty.add(key)
+
+
+def _risk_level_from_features(features: dict[str, Any]) -> int:
+    """Map threshold ``overall_status`` to 0/1/2 when no neural MLP score is available."""
+    o = str(features.get("overall_status") or "normal").strip().lower()
+    if o == "critical":
+        return 2
+    if o == "warning":
+        return 1
+    return 0
+
+
+async def _prediction_exists_in_db(
+    session_maker: Any,
+    device_id: str,
+    model_name: str,
+    horizon_minutes: int,
+) -> bool:
+    async with session_maker() as session:
+        return await repository.prediction_exists_for_device_model(
+            session,
+            device_id=device_id,
+            model_name=model_name,
+            horizon_minutes=horizon_minutes,
+        )
+
+
+def _prediction_should_persist(
+    loop: asyncio.AbstractEventLoop,
+    session_maker: Any,
+    key: tuple[str, str, int],
+    new_risk_level: int | None,
+    snapshot_interval_sec: int,
+) -> bool:
+    """Insert on level change / heartbeat, or when Postgres has no row yet for this key."""
+    if _prediction_insert_needed(key, new_risk_level, snapshot_interval_sec):
+        return True
+    if key in _prediction_db_nonempty:
+        return False
+    try:
+        exists = loop.run_until_complete(
+            _prediction_exists_in_db(session_maker, key[0], key[1], key[2])
+        )
+    except Exception:
+        log.exception("prediction_exists check failed key=%s", key)
+        return True
+    if exists:
+        _prediction_db_nonempty.add(key)
+        return False
+    return True
 
 
 def normalize(value: dict[str, Any]) -> dict[str, Any]:
@@ -286,8 +375,25 @@ def _process_one(
     if influx_writer is not None:
         influx_writer.write(db_row)
 
-    # Persist MLP prediction in model_predictions table (horizon = 0 min = current risk).
-    if score:
+    # Persist MLP row — neural score when checkpoint loads; else threshold-only level.
+    # Throttled in memory; if that would skip but Postgres has no row for this device+model, seed one.
+    mlp_key = (row["device_id"], "mlp_risk", 0)
+    if model is not None and score:
+        mlp_level = _norm_risk_level(score.get("risk_level"))
+        mlp_risk_score = score.get("risk_score")
+        mlp_probs = score.get("risk_probabilities")
+    else:
+        mlp_level = _risk_level_from_features(features)
+        mlp_risk_score = None
+        mlp_probs = None
+
+    if _prediction_should_persist(
+        loop,
+        session_maker,
+        mlp_key,
+        mlp_level,
+        settings.model_prediction_snapshot_interval_sec,
+    ):
         loop.run_until_complete(
             _persist_prediction(
                 session_maker,
@@ -297,11 +403,12 @@ def _process_one(
                 model_name="mlp_risk",
                 model_version=settings.model_version,
                 horizon_minutes=0,
-                risk_score=score.get("risk_score"),
-                risk_level=score.get("risk_level"),
-                probabilities=score.get("risk_probabilities"),
+                risk_score=mlp_risk_score,
+                risk_level=mlp_level,
+                probabilities=mlp_probs,
             )
         )
+        _prediction_mark_persisted(mlp_key, mlp_level)
 
     # LSTM future-risk prediction (30-min horizon) when enough history is buffered.
     if lstm_model is not None and isinstance(lstm_model, LoadedModel):
@@ -316,20 +423,31 @@ def _process_one(
                     age=lstm_age,
                     sex_encoded=lstm_sex,
                 )
-                loop.run_until_complete(
-                    _persist_prediction(
-                        session_maker,
-                        device_id=row["device_id"],
-                        ts=row["ts"],
-                        reading_id=None,
-                        model_name="lstm_risk",
-                        model_version=settings.model_version,
-                        horizon_minutes=lstm_model.horizon_min,
-                        risk_score=future_score.get("future_risk_score"),
-                        risk_level=future_score.get("future_risk_level"),
-                        probabilities=future_score.get("future_risk_probabilities"),
+                lstm_horizon = int(lstm_model.horizon_min)
+                lstm_key = (row["device_id"], "lstm_risk", lstm_horizon)
+                lstm_level = _norm_risk_level(future_score.get("future_risk_level"))
+                if _prediction_should_persist(
+                    loop,
+                    session_maker,
+                    lstm_key,
+                    lstm_level,
+                    settings.model_prediction_snapshot_interval_sec,
+                ):
+                    loop.run_until_complete(
+                        _persist_prediction(
+                            session_maker,
+                            device_id=row["device_id"],
+                            ts=row["ts"],
+                            reading_id=None,
+                            model_name="lstm_risk",
+                            model_version=settings.model_version,
+                            horizon_minutes=lstm_horizon,
+                            risk_score=future_score.get("future_risk_score"),
+                            risk_level=lstm_level,
+                            probabilities=future_score.get("future_risk_probabilities"),
+                        )
                     )
-                )
+                    _prediction_mark_persisted(lstm_key, lstm_level)
             except Exception:
                 log.exception("LSTM score_sequence failed — skipping future prediction")
                 MESSAGES_FAILED.labels(
@@ -425,7 +543,11 @@ async def _dispose() -> None:
 
 def _try_load_model(settings: Settings) -> Any:
     try:
-        return inference.load_model(settings.model_checkpoint_path)
+        path = resolve_repo_relative_path(settings.model_checkpoint_path)
+        if not path:
+            log.warning("MLP model path empty — using threshold-only scoring")
+            return None
+        return inference.load_model(path)
     except (FileNotFoundError, NotImplementedError) as exc:
         log.warning("MLP model not available (%s) — using threshold-only scoring", exc)
         return None
@@ -435,7 +557,8 @@ def _try_load_model(settings: Settings) -> Any:
 
 
 def _try_load_lstm_model(settings: Settings) -> Any:
-    path = getattr(settings, "model_lstm_checkpoint_path", "")
+    raw = getattr(settings, "model_lstm_checkpoint_path", "") or ""
+    path = resolve_repo_relative_path(raw.strip()) or ""
     if not path:
         return None
     try:

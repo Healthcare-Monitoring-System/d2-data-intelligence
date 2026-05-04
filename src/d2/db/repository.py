@@ -539,6 +539,37 @@ _INSERT_PREDICTION = text(
     """
 )
 
+_PREDICTION_EXISTS_FOR_DEVICE_MODEL = text(
+    """
+    SELECT EXISTS (
+        SELECT 1 FROM model_predictions
+        WHERE device_id = :device_id
+          AND model_name = :model_name
+          AND prediction_horizon_minutes = :horizon
+        LIMIT 1
+    )
+    """
+)
+
+
+async def prediction_exists_for_device_model(
+    session: AsyncSession,
+    *,
+    device_id: str,
+    model_name: str,
+    horizon_minutes: int,
+) -> bool:
+    """True if Postgres already has at least one row for this device + model + horizon."""
+    result = await session.execute(
+        _PREDICTION_EXISTS_FOR_DEVICE_MODEL,
+        {
+            "device_id": device_id,
+            "model_name": model_name,
+            "horizon": horizon_minutes,
+        },
+    )
+    return bool(result.scalar_one())
+
 
 async def insert_prediction(
     session: AsyncSession,
