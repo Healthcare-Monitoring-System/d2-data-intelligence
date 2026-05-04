@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Body, Request
+from fastapi import APIRouter, Body, Depends, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from d2.api.deps import get_db
 from d2.api.auth.login import start_login, logout
 from d2.api.auth.exchange_token import handle_callback
 
@@ -14,8 +16,12 @@ async def login_route(request: Request):
 
 
 @router.post("/callback")
-async def callback_route(request: Request, payload: dict = Body(...)):
-    return await handle_callback(request, payload)
+async def callback_route(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    payload: dict = Body(...),
+):
+    return await handle_callback(request, payload, db)
 
 
 @router.get("/logout")

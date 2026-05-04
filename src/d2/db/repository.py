@@ -103,6 +103,16 @@ _LIST_ALERTS = text(
     """
 )
 
+_UPSERT_AUTH_SUBJECT = text(
+    """
+    INSERT INTO auth_subjects (sub, last_seen_at)
+    VALUES (:sub, NOW())
+    ON CONFLICT (sub)
+    DO UPDATE SET last_seen_at = NOW()
+    RETURNING id
+    """
+)
+
 
 async def insert_reading(session: AsyncSession, row: dict[str, Any]) -> int:
     result = await session.execute(_INSERT_READING, row)
@@ -169,6 +179,55 @@ async def list_alerts(
 ) -> list[dict[str, Any]]:
     result = await session.execute(_LIST_ALERTS, {"device_id": device_id, "limit": limit})
     return [dict(r) for r in result.mappings().all()]
+
+
+async def upsert_auth_subject(session: AsyncSession, sub: str) -> int:
+    """Insert/update an observed OIDC subject and return row id."""
+    result = await session.execute(_UPSERT_AUTH_SUBJECT, {"sub": sub})
+    row_id = result.scalar_one()
+    await session.commit()
+    return int(row_id)
+
+
+_LINK_DOCTOR_TO_AUTH_SUBJECT = text(
+    """
+    UPDATE doctors
+    SET auth_subject_id = :auth_subject_id, updated_at = NOW()
+    WHERE email = :email
+    RETURNING id
+    """
+)
+
+_LINK_PATIENT_TO_AUTH_SUBJECT = text(
+    """
+    UPDATE patients
+    SET auth_subject_id = :auth_subject_id, updated_at = NOW()
+    WHERE id = :patient_id
+    RETURNING id
+    """
+)
+
+
+async def link_auth_subject_to_doctor(
+    session: AsyncSession, auth_subject_id: int, email: str
+) -> int | None:
+    """Link an auth_subject to a doctor record by email. Returns doctor id or None if not found."""
+    result = await session.execute(_LINK_DOCTOR_TO_AUTH_SUBJECT, {"auth_subject_id": auth_subject_id, "email": email})
+    row_id = result.scalar_one_or_none()
+    await session.commit()
+    return int(row_id) if row_id else None
+
+
+async def link_auth_subject_to_patient(
+    session: AsyncSession, auth_subject_id: int, patient_id: int
+) -> int | None:
+    """Link an auth_subject to a patient record by id. Returns patient id or None if not found."""
+    result = await session.execute(
+        _LINK_PATIENT_TO_AUTH_SUBJECT, {"auth_subject_id": auth_subject_id, "patient_id": patient_id}
+    )
+    row_id = result.scalar_one_or_none()
+    await session.commit()
+    return int(row_id) if row_id else None
 
 
 # --- Domain tables (patients / devices / API /api routes) ----------------------------
