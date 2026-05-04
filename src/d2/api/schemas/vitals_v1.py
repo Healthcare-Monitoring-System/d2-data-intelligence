@@ -18,11 +18,11 @@ class MotionDataV1(BaseModel):
 
 
 class V1VitalReading(BaseModel):
-    """Vital reading from database (v1 API response shape).
+    """Vital reading from model_predictions (v1 API response shape).
 
-    This matches the vitals_readings table schema, not the D3 integration format.
-    All fields except device_id, ts, contact_ok are Optional because the DB allows
-    NULLs (no-contact readings, missing sensors, etc.).
+    Raw time-series readings live in InfluxDB; this view is derived from
+    model_predictions. Vitals columns (pulse, blood_oxygen, temperature) are
+    returned as NULL — fetch from InfluxDB directly for the raw sensor values.
     """
 
     device_id: str = Field(..., description="Device ID")

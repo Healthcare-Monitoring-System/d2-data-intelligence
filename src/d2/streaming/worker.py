@@ -3,15 +3,16 @@ D2 streaming worker — consumes raw vitals from Kafka, scores them, persists,
 and re-publishes enriched events / alerts.
 
 Live path:
-    Kafka topic `pulse-data` (D1)
-       -> normalize() field rename to internal names
+    Kafka topic ``pulse-data`` (D1)
+       -> normalize()
+       -> Postgres demographics (patient_device_assignments → patient → user),
+          cached per device (~15 min TTL) for age / gender on the latest reading
        -> per-device rolling deque (1h @ 1Hz, capped)
        -> d2.features.vitals_window.build_feature_row
-       -> d2.models.inference.score_window  (graceful fallback: threshold-only)
-       -> d2.db.repository.insert_reading
-       -> optional InfluxDB point (measurement ``vitals``) when INFLUX_URL + INFLUX_TOKEN set
-       -> Kafka topic `vitals.scored`
-       -> if overall_status == "critical": insert_alert + publish to `alerts`
+       -> d2.models.inference.score_window (MLP; graceful fallback: threshold-only)
+       -> optional d2.models.inference.score_sequence (LSTM) with same age / sex
+       -> InfluxDB (optional) + Postgres ``model_predictions`` + Kafka ``vitals.scored``
+       -> on critical / fall: Postgres ``alerts`` + Kafka ``alerts``
 
 Run:
     python -m d2.streaming.worker
@@ -53,6 +54,10 @@ log = logging.getLogger(__name__)
 # Per-device history for the 1h feature window. 4000 ≈ 67 minutes at 1Hz with headroom.
 _HISTORY_MAXLEN = 4000
 
+# Demographics from Postgres — refresh periodically so assignment / profile edits propagate.
+_DEMOGRAPHICS_CACHE_TTL_SEC = 900.0
+_demo_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
 
 def normalize(value: dict[str, Any]) -> dict[str, Any]:
     """Map D1 wire fields to our internal column names. Drop accel/gyro per spec."""
@@ -77,15 +82,29 @@ def normalize(value: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def to_feature_input(row: dict[str, Any]) -> dict[str, Any]:
-    """Adapter to the field names build_feature_row understands."""
-    return {
+def to_feature_input(
+    row: dict[str, Any],
+    *,
+    demographics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Adapter to the field names ``build_feature_row`` understands.
+
+    ``demographics`` comes from Postgres (linked user for the device's current patient).
+    Only the latest deque entry needs age/gender — ``build_feature_row`` reads the last row.
+    """
+    out: dict[str, Any] = {
         "device_id": row["device_id"],
         "timestamp": row["ts"],
         "pulse_rate": row["pulse"],
         "spo2": row["blood_oxygen"],
         "temperature": row["temperature"],
     }
+    if demographics:
+        if demographics.get("age") is not None:
+            out["age"] = demographics["age"]
+        if demographics.get("gender") is not None:
+            out["gender"] = demographics["gender"]
+    return out
 
 
 def to_db_row(
@@ -94,7 +113,7 @@ def to_db_row(
     score: dict[str, Any],
     model_version: str,
 ) -> dict[str, Any]:
-    """Shape a record matching the vitals_readings schema."""
+    """Shape a db_row dict used for InfluxDB writes, alert building, and predictions."""
     return {
         **row,
         "hr_status": features.get("hr_status"),
@@ -243,7 +262,8 @@ def _process_one(
     lstm_model: Any = None,
 ) -> None:
     row = normalize(msg.value)
-    history[row["device_id"]].append(to_feature_input(row))
+    dem = loop.run_until_complete(_fetch_demographics_cached(session_maker, row["device_id"]))
+    history[row["device_id"]].append(to_feature_input(row, demographics=dem))
     features = build_feature_row(list(history[row["device_id"]]))
 
     score: dict[str, Any] = {}
@@ -288,7 +308,14 @@ def _process_one(
         hist_list = list(history[row["device_id"]])
         if len(hist_list) >= _LSTM_MIN_HISTORY:
             try:
-                future_score = inference.score_sequence(hist_list, lstm_model)
+                lstm_age = float(dem["age"]) if dem.get("age") is not None else None
+                lstm_sex = float(dem["gender_num"]) if dem.get("gender_num") is not None else None
+                future_score = inference.score_sequence(
+                    hist_list,
+                    lstm_model,
+                    age=lstm_age,
+                    sex_encoded=lstm_sex,
+                )
                 loop.run_until_complete(
                     _persist_prediction(
                         session_maker,
@@ -332,6 +359,25 @@ def _process_one(
 async def _upsert_device(session_maker: Any, device_id: str) -> None:
     async with session_maker() as session:
         await repository.upsert_device(session, device_id)
+
+
+async def _demographics_from_db(session_maker: Any, device_id: str) -> dict[str, Any]:
+    async with session_maker() as session:
+        return await repository.fetch_demographics_for_device(session, device_id)
+
+
+async def _fetch_demographics_cached(session_maker: Any, device_id: str) -> dict[str, Any]:
+    now = time.monotonic()
+    hit = _demo_cache.get(device_id)
+    if hit is not None and (now - hit[0]) < _DEMOGRAPHICS_CACHE_TTL_SEC:
+        return hit[1]
+    try:
+        dem = await _demographics_from_db(session_maker, device_id)
+    except Exception:
+        log.exception("demographics fetch failed device_id=%s", device_id)
+        dem = {"age": None, "gender": None, "gender_num": None}
+    _demo_cache[device_id] = (now, dem)
+    return dem
 
 
 async def _persist_reading(session_maker: Any, db_row: dict[str, Any]) -> int:
