@@ -79,6 +79,8 @@ For learning/demo, this repo includes a simple Kubernetes Postgres manifest. For
 5. Put the Argo CD Application manifest in Git under `infra/argocd`.
 6. Argo CD syncs the app from Git into the cluster.
 
+For a command-by-command Droplet setup, follow **[DROPLET_K3S_ARGOCD_RUNBOOK.md](DROPLET_K3S_ARGOCD_RUNBOOK.md)**.
+
 ## Option A: Single VPS With k3s
 
 This is the simplest way to learn Kubernetes on your current server.

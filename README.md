@@ -73,6 +73,8 @@ For the shared Docker server workflow, database access, and deployment checks, s
 
 For the Kubernetes and Argo CD deployment path, see **[docs/KUBERNETES_ARGOCD_GUIDE.md](docs/KUBERNETES_ARGOCD_GUIDE.md)**.
 
+For the command-by-command Droplet setup using k3s and Argo CD, see **[docs/DROPLET_K3S_ARGOCD_RUNBOOK.md](docs/DROPLET_K3S_ARGOCD_RUNBOOK.md)**.
+
 ## Who owns what (reminder)
 
 Details: **[docs/MEMBER_ROLES.md](docs/MEMBER_ROLES.md)** (five peer roles).
