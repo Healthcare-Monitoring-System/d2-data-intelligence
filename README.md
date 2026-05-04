@@ -69,10 +69,6 @@ See **[docs/REPOSITORY_STRUCTURE.md](docs/REPOSITORY_STRUCTURE.md)** for the ful
 3. Open a **Pull Request** into `main`; ensure `pytest` and CI pass.
 4. Update **`docs/INTEGRATION_D3.md`** whenever request/response JSON changes.
 
-For the shared Docker server workflow, database access, and deployment checks, see **[docs/SERVER_TEAM_GUIDE.md](docs/SERVER_TEAM_GUIDE.md)**.
-
-For the Kubernetes and Argo CD deployment path, see **[docs/KUBERNETES_ARGOCD_GUIDE.md](docs/KUBERNETES_ARGOCD_GUIDE.md)**.
-
 For the command-by-command Droplet setup using k3s and Argo CD, see **[docs/DROPLET_K3S_ARGOCD_RUNBOOK.md](docs/DROPLET_K3S_ARGOCD_RUNBOOK.md)**.
 
 ## Who owns what (reminder)

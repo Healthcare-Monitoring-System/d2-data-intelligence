@@ -33,8 +33,8 @@ If the Droplet has only 1 GB RAM, Kubernetes plus this app stack may struggle.
 You will do this:
 
 1. Push your code to GitHub.
-2. Build a Docker image.
-3. Push the Docker image to Docker Hub or another registry.
+2. GitHub Actions builds a Docker image.
+3. GitHub Actions pushes the Docker image to GitHub Container Registry.
 4. Install k3s on the Droplet.
 5. Install Argo CD on k3s.
 6. Create the Kubernetes database secret on the Droplet.
@@ -81,41 +81,64 @@ git push origin infra/k8s-argocd
 
 Then merge the PR.
 
-## Step 2: Build And Push Docker Image
+## Step 2: Build And Push Docker Image To GHCR
 
-Use Docker Hub for the simplest first version.
+The repo includes a GitHub Actions workflow at `.github/workflows/docker-image.yml`.
 
-Login:
-
-```bash
-docker login
-```
-
-Set these values in your own mind before running the commands:
+When code is pushed to `main`, GitHub Actions builds the Dockerfile and pushes:
 
 ```text
-DOCKERHUB_USERNAME = your Docker Hub username
-IMAGE_TAG = 0.1.0
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-<commit-sha>
 ```
 
-Build:
+When you push a Git tag like `v0.1.0`, it also pushes:
+
+```text
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.0
+```
+
+You can also run it manually from GitHub:
+
+```text
+GitHub repo -> Actions -> Build and Push GHCR Image -> Run workflow
+```
+
+Use `image_tag` if you want an extra tag like:
+
+```text
+0.1.0
+```
+
+For the first release, create and push a tag from your local machine:
 
 ```bash
-docker build -t DOCKERHUB_USERNAME/d2-data-intelligence:0.1.0 .
+git checkout main
+git pull origin main
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
-Push:
+Then check:
 
-```bash
-docker push DOCKERHUB_USERNAME/d2-data-intelligence:0.1.0
+```text
+GitHub repo -> Actions
+GitHub repo -> Packages
 ```
 
-Example:
+If the workflow fails with a package permission error, go to:
 
-```bash
-docker build -t nadeesha/d2-data-intelligence:0.1.0 .
-docker push nadeesha/d2-data-intelligence:0.1.0
+```text
+GitHub repo -> Settings -> Actions -> General -> Workflow permissions
 ```
+
+Enable:
+
+```text
+Read and write permissions
+```
+
+The workflow uses `GITHUB_TOKEN`, so you do not need to create a Docker Hub account or a Docker Hub token.
 
 ## Step 3: Edit Kubernetes Image Names
 
@@ -130,13 +153,13 @@ infra/k8s/base/migrate-job.yaml
 Replace:
 
 ```text
-ghcr.io/your-org/d2-data-intelligence:latest
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.0
 ```
 
-with your pushed image, for example:
+with your pushed image tag when you release a newer version, for example:
 
 ```text
-nadeesha/d2-data-intelligence:0.1.0
+ghcr.io/healthcare-monitoring-system/d2-data-intelligence:v0.1.1
 ```
 
 Commit and push:
@@ -239,6 +262,17 @@ Create namespace:
 kubectl create namespace d2
 ```
 
+Create the GHCR image pull secret if the GHCR package is private. Use a GitHub token that can read packages:
+
+```bash
+kubectl create secret docker-registry ghcr-pull-secret \
+  -n d2 \
+  --docker-server=ghcr.io \
+  --docker-username=YOUR_GITHUB_USERNAME \
+  --docker-password=YOUR_GITHUB_TOKEN \
+  --docker-email=YOUR_EMAIL
+```
+
 Create the app secret. Replace the password values first:
 
 ```bash
@@ -254,10 +288,11 @@ kubectl create secret generic d2-secrets \
 Check it exists:
 
 ```bash
+kubectl get secret ghcr-pull-secret -n d2
 kubectl get secret d2-secrets -n d2
 ```
 
-Important: this secret is created manually so real passwords do not go into Git.
+Important: these secrets are created manually so real tokens and passwords do not go into Git.
 
 ## Step 8: Edit The Argo CD Application
 
@@ -270,14 +305,10 @@ infra/argocd/d2-application.yaml
 Replace:
 
 ```text
-https://github.com/YOUR_ORG/YOUR_REPO.git
+https://github.com/Healthcare-Monitoring-System/d2-data-intelligence.git
 ```
 
-with your real repo URL, for example:
-
-```text
-https://github.com/my-team/d2-data-intelligence.git
-```
+with a different repo URL only if the actual repository name is different.
 
 Commit and push:
 
@@ -290,7 +321,7 @@ git push origin main
 If your repo is private, connect the repo in Argo CD first:
 
 ```bash
-argocd repo add https://github.com/YOUR_ORG/YOUR_REPO.git --username YOUR_USERNAME --password YOUR_GITHUB_TOKEN
+argocd repo add https://github.com/Healthcare-Monitoring-System/d2-data-intelligence.git --username YOUR_USERNAME --password YOUR_GITHUB_TOKEN
 ```
 
 You need the `argocd` CLI for that command. For first setup, it may be easier to use a public repo or configure the private repo from the Argo CD UI.
