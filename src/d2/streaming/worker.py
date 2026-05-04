@@ -236,11 +236,12 @@ def _process_one(
         loop.run_until_complete(_persist_alert(session_maker, alert))
         ALERT_DELIVERY_ATTEMPTS.labels(topic=settings.kafka_topic_alerts).inc()
         try:
-            producer.send(
+            future = producer.send(
                 settings.kafka_topic_alerts,
                 key=row["device_id"].encode("utf-8"),
                 value=alert,
             )
+            future.get(timeout=10)
         except Exception:
             ALERT_DELIVERY_FAILURES.labels(topic=settings.kafka_topic_alerts).inc()
             raise
