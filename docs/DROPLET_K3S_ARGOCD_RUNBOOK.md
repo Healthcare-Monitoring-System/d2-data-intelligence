@@ -717,10 +717,16 @@ kubectl rollout status deployment/d2-worker -n d2 --timeout=5m
 
 ## Deploy D4 Keycloak Through Argo CD
 
-The D4 platform repo has its own Kubernetes base at:
+The D4 platform repo has its canonical Kubernetes base at:
 
 ```text
 d4-platform-devops/infra/k8s/base
+```
+
+For this droplet, the live Argo CD application reads the mirrored manifests from the already-connected D2 infra repo:
+
+```text
+d2-data-intelligence/infra/k8s/d4-platform-devops
 ```
 
 Create the D4 Keycloak Secret once on the droplet:
