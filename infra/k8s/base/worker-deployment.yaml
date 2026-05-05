@@ -19,7 +19,9 @@ spec:
             - sh
             - -c
             - |
-              mkdir -p /checkpoints && chown -R 1000:1000 /checkpoints || true
+              set -eu
+              mkdir -p /checkpoints
+              chown -R 1000:1000 /checkpoints
           volumeMounts:
             - name: model-checkpoints
               mountPath: /checkpoints
