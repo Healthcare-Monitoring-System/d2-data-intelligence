@@ -38,6 +38,24 @@ For detailed service-specific verification:
 - **Backend API**: See [backend/README.md](../backend/README.md#-docker--kubernetes-deployment)
 - **Frontend Dashboard**: See [d3-frontend-dashboard/DEPLOY.md](../d3-frontend-dashboard/DEPLOY.md)
 
+### Securely Accessing Internal UIs (Port Forwarding)
+
+For internal infrastructure tools like ArgoCD and InfluxDB, it is highly recommended to use SSH port forwarding to access them locally, rather than exposing them directly to the public internet.
+
+**1. ArgoCD UI**
+Run this command in a terminal window on your local machine:
+```bash
+ssh -L 8080:localhost:8080 root@139.59.66.194 "kubectl port-forward svc/argocd-server -n argocd 8080:443"
+```
+Then navigate to **https://localhost:8080** in your browser. *(Note: You can safely bypass the self-signed certificate warning).*
+
+**2. InfluxDB UI**
+Run this command in another terminal window:
+```bash
+ssh -L 8086:localhost:8086 root@139.59.66.194 "kubectl port-forward svc/d2-influxdb -n d2 8086:8086"
+```
+Then navigate to **http://localhost:8086** in your browser.
+
 ## System architecture (D2 in full Group D context)
 
 This diagram shows how **D2 (Data & Intelligence)** sits between **D1** (devices and edge), the **event bus**, **D3** (dashboards and real-time UX), and **D4** (platform, security, and observability). Arrows follow the main path: raw vitals → stream processing → features and models → persistence and APIs → clinicians and operators.
