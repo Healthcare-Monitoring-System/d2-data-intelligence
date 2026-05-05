@@ -30,6 +30,10 @@ spec:
                 name: d2-config
             - secretRef:
                 name: d2-secrets
+          volumeMounts:
+            - name: kafka-certs
+              mountPath: /app/infra/certs
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /ready
@@ -42,3 +46,7 @@ spec:
               port: 8000
             initialDelaySeconds: 20
             periodSeconds: 30
+      volumes:
+        - name: kafka-certs
+          secret:
+            secretName: kafka-certs

@@ -318,6 +318,35 @@ kubectl create secret generic d2-secrets \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
+### Kafka (Aiven SSL) certs Secret
+
+For Aiven Kafka with SSL, create a separate Secret named `kafka-certs` and mount it into the pods at `/app/infra/certs` (the manifests in `infra/k8s/base/*-deployment.yaml` expect this).
+
+On your laptop, copy the Aiven certs to the Droplet (example source in repo for local dev is `Kafka stream and database/D2_Group_Consumer/remote_access/certs/`):
+
+```bash
+scp ca.pem root@SERVER_IP:/root/ca.pem
+scp service.cert root@SERVER_IP:/root/service.cert
+scp service.key root@SERVER_IP:/root/service.key
+```
+
+On the Droplet, create/update the Secret:
+
+```bash
+kubectl -n d2 create secret generic kafka-certs \
+  --from-file=ca.pem=/root/ca.pem \
+  --from-file=service.cert=/root/service.cert \
+  --from-file=service.key=/root/service.key \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+Then restart API and worker so they pick up the mounted files and env vars:
+
+```bash
+kubectl rollout restart deployment/d2-api -n d2
+kubectl rollout restart deployment/d2-worker -n d2
+```
+
 The values below are already handled by `infra/k8s/base/configmap.yaml`, so they do not need to be added to `d2-secrets`:
 
 ```env
