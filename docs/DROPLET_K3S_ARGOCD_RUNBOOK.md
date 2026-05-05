@@ -715,6 +715,50 @@ kubectl rollout status deployment/d2-api -n d2 --timeout=5m
 kubectl rollout status deployment/d2-worker -n d2 --timeout=5m
 ```
 
+## Deploy D4 Keycloak Through Argo CD
+
+The D4 platform repo has its own Kubernetes base at:
+
+```text
+d4-platform-devops/infra/k8s/base
+```
+
+Create the D4 Keycloak Secret once on the droplet:
+
+```bash
+KEYCLOAK_DB_PASSWORD="$(openssl rand -hex 24)"
+KEYCLOAK_ADMIN_PASSWORD="$(openssl rand -base64 24 | tr -d '=+/' | cut -c1-24)"
+
+kubectl create secret generic d4-keycloak-secrets \
+  -n d2 \
+  --from-literal=KEYCLOAK_DB_USERNAME=keycloak \
+  --from-literal=KEYCLOAK_DB_PASSWORD="$KEYCLOAK_DB_PASSWORD" \
+  --from-literal=KEYCLOAK_DB_NAME=keycloak \
+  --from-literal=KEYCLOAK_ADMIN=admin \
+  --from-literal=KEYCLOAK_ADMIN_PASSWORD="$KEYCLOAK_ADMIN_PASSWORD" \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+Then apply the Argo CD application from this repo:
+
+```bash
+kubectl apply -f infra/argocd/d4-platform-devops-application.yaml
+```
+
+Check it:
+
+```bash
+kubectl get application d4-platform-devops -n argocd
+kubectl get pods -n d2 -l app=keycloak
+kubectl get svc keycloak -n d2
+```
+
+Keycloak is exposed on:
+
+```text
+http://SERVER_IP:30080
+```
+
 ## Step 13: SQL Access For The Team
 
 Team members need SSH access before they can use server-side Kubernetes or database tunnels.
