@@ -13,8 +13,11 @@ data:
   KAFKA_TOPIC_ALERTS: "alerts"
   KAFKA_CONSUMER_GROUP: "d2-scoring-workers"
   KAFKA_SECURITY_PROTOCOL: "SSL"
-  MODEL_CHECKPOINT_PATH: "./checkpoints/model.pt"
+  # ML checkpoints are mounted into /app/checkpoints (see worker-deployment.yaml).
+  MODEL_CHECKPOINT_PATH: "./checkpoints/risk_level_mlp.pt"
+  MODEL_LSTM_CHECKPOINT_PATH: "./checkpoints/risk_level_lstm_vitaldb.pt"
   MODEL_VERSION: "0.1.0"
+  MODEL_PREDICTION_SNAPSHOT_INTERVAL_SEC: "3600"
   INFLUX_URL: "http://d2-influxdb:8086"
   INFLUX_ORG: "d2"
   INFLUX_BUCKET: "vitals"

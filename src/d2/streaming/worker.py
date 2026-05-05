@@ -563,7 +563,9 @@ def _try_load_model(settings: Settings) -> Any:
         if not path:
             log.warning("MLP model path empty — using threshold-only scoring")
             return None
-        return inference.load_model(path)
+        m = inference.load_model(path)
+        log.info("MLP model loaded from %s", path)
+        return m
     except (FileNotFoundError, NotImplementedError) as exc:
         log.warning("MLP model not available (%s) — using threshold-only scoring", exc)
         return None

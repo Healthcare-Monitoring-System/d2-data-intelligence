@@ -12,6 +12,19 @@ spec:
       labels:
         app: d2-worker
     spec:
+      initContainers:
+        - name: init-checkpoints-perms
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              mkdir -p /checkpoints
+              chown -R 1000:1000 /checkpoints
+          volumeMounts:
+            - name: model-checkpoints
+              mountPath: /checkpoints
       containers:
         - name: worker
           image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
@@ -25,3 +38,12 @@ spec:
                 name: d2-config
             - secretRef:
                 name: d2-secrets
+          volumeMounts:
+            - name: model-checkpoints
+              mountPath: /app/checkpoints
+              readOnly: true
+      volumes:
+        - name: model-checkpoints
+          hostPath:
+            path: /var/lib/d2/checkpoints
+            type: DirectoryOrCreate

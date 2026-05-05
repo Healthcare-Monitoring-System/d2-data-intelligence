@@ -752,6 +752,57 @@ scripts/d2_server_access.sh influx-creds
 
 Then open `http://127.0.0.1:18086` or use the printed token with an InfluxDB client.
 
+## Deploy ML model checkpoints (MLP/LSTM)
+
+By default, the D2 Docker image does **not** bundle `.pt` checkpoint files. The worker expects them under:
+
+```text
+/app/checkpoints
+```
+
+The Kubernetes manifests mount a server directory into that path:
+
+```text
+/var/lib/d2/checkpoints  (Droplet host)
+  -> /app/checkpoints    (inside d2-worker container)
+```
+
+### Step A: Copy the `.pt` files onto the Droplet
+
+You need the two checkpoint files:
+
+- `checkpoints/risk_level_mlp.pt`
+- `checkpoints/risk_level_lstm_vitaldb.pt`
+
+These are **not committed to git**. Get them from your team’s model artifact location (for example: a shared Drive, GitHub Release assets, or an object-storage bucket) and place them in your local `checkpoints/` folder before continuing.
+
+First, create the checkpoints directory on the server and set permissions:
+
+```bash
+ssh root@SERVER_IP "mkdir -p /var/lib/d2/checkpoints && chown -R 1000:1000 /var/lib/d2/checkpoints && chmod -R 755 /var/lib/d2/checkpoints"
+```
+
+Then from your **laptop**, copy the model files to the server:
+
+```bash
+scp checkpoints/risk_level_mlp.pt root@SERVER_IP:/var/lib/d2/checkpoints/
+scp checkpoints/risk_level_lstm_vitaldb.pt root@SERVER_IP:/var/lib/d2/checkpoints/
+```
+
+### Step B: Restart the worker to load models
+
+```bash
+kubectl rollout restart deployment/d2-worker -n d2
+kubectl rollout status deployment/d2-worker -n d2 --timeout=5m
+```
+
+Confirm the files are visible and the worker loaded them:
+
+```bash
+kubectl exec -n d2 deploy/d2-worker -- ls -la /app/checkpoints
+kubectl logs -n d2 deploy/d2-worker --tail=200
+```
+
 Option A: run `psql` inside the Postgres pod:
 
 ```bash
