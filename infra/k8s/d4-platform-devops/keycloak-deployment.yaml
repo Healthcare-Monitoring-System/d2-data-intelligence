@@ -25,20 +25,6 @@ spec:
             - name: management
               containerPort: 9000
           env:
-            - name: KC_DB
-              value: postgres
-            - name: KC_DB_URL
-              value: jdbc:postgresql://keycloak-postgres:5432/keycloak
-            - name: KC_DB_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: d4-keycloak-secrets
-                  key: KEYCLOAK_DB_USERNAME
-            - name: KC_DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: d4-keycloak-secrets
-                  key: KEYCLOAK_DB_PASSWORD
             - name: KC_BOOTSTRAP_ADMIN_USERNAME
               valueFrom:
                 secretKeyRef:

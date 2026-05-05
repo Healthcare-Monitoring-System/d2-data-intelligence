@@ -1,4 +1,3 @@
 resources:
-  - keycloak-postgres.yaml
   - keycloak-deployment.yaml
   - keycloak-service.yaml

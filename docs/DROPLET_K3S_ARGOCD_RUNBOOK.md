@@ -729,17 +729,15 @@ For this droplet, the live Argo CD application reads the mirrored manifests from
 d2-data-intelligence/infra/k8s/d4-platform-devops
 ```
 
+This lightweight droplet setup runs D4 Keycloak as one pod using Keycloak's dev storage. It avoids a separate `keycloak-postgres` pod to keep memory usage lower on the small k3s node.
+
 Create the D4 Keycloak Secret once on the droplet:
 
 ```bash
-KEYCLOAK_DB_PASSWORD="$(openssl rand -hex 24)"
 KEYCLOAK_ADMIN_PASSWORD="$(openssl rand -base64 24 | tr -d '=+/' | cut -c1-24)"
 
 kubectl create secret generic d4-keycloak-secrets \
   -n d2 \
-  --from-literal=KEYCLOAK_DB_USERNAME=keycloak \
-  --from-literal=KEYCLOAK_DB_PASSWORD="$KEYCLOAK_DB_PASSWORD" \
-  --from-literal=KEYCLOAK_DB_NAME=keycloak \
   --from-literal=KEYCLOAK_ADMIN=admin \
   --from-literal=KEYCLOAK_ADMIN_PASSWORD="$KEYCLOAK_ADMIN_PASSWORD" \
   --dry-run=client -o yaml | kubectl apply -f -
@@ -757,6 +755,12 @@ Check it:
 kubectl get application d4-platform-devops -n argocd
 kubectl get pods -n d2 -l app=keycloak
 kubectl get svc keycloak -n d2
+```
+
+Expected D4 pod shape:
+
+```text
+keycloak-...   1/1   Running
 ```
 
 Keycloak is exposed on:
