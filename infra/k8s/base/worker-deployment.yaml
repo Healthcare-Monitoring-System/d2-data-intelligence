@@ -42,8 +42,14 @@ spec:
             - name: model-checkpoints
               mountPath: /app/checkpoints
               readOnly: true
+            - name: kafka-certs
+              mountPath: /app/infra/certs
+              readOnly: true
       volumes:
         - name: model-checkpoints
           hostPath:
             path: /var/lib/d2/checkpoints
             type: DirectoryOrCreate
+        - name: kafka-certs
+          secret:
+            secretName: kafka-certs
