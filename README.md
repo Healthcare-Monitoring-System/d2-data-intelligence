@@ -2,6 +2,42 @@
 
 Subgroup **D2** for the healthcare monitoring program: vitals feature engineering, **PyTorch** models, **Kafka** streaming, **PostgreSQL** persistence, and a **FastAPI** layer for **D3** dashboards.
 
+## 🚀 Complete System Deployment Status
+
+### All Services Running on Server 139.59.66.194 (K3s/ArgoCD)
+
+| Service | Port | Namespace | Status | Image |
+|---------|------|-----------|--------|-------|
+| **D2 API** | 8000 | d2 | ✅ Running | `d2-data-intelligence:latest` |
+| **D2 Worker** | - | d2 | ✅ Running | `d2-data-intelligence:latest` |
+| **Backend API** | 8000 | d2 | ✅ Running | `backend:latest` |
+| **Frontend (D3)** | 3000 | d2 | ✅ Running | `d3-frontend-dashboard:main` |
+| **PostgreSQL** | 5432 | d2 | ✅ Running | Stateful Set |
+| **InfluxDB** | 8086 | d2 | ✅ Running | Stateful Set |
+
+### Quick Verification
+```bash
+# SSH to server
+ssh root@139.59.66.194
+
+# View all running services
+kubectl get all -n d2
+
+# Check specific services
+kubectl get pods -n d2 -o wide
+kubectl get svc -n d2
+
+# View logs for any service
+kubectl logs -n d2 deployment/d2-api --tail=20
+kubectl logs -n d2 deployment/backend-api --tail=20
+kubectl logs -n d2 deployment/d3-frontend --tail=20
+```
+
+For detailed service-specific verification:
+- **D2 Data Intelligence**: See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Backend API**: See [backend/README.md](../backend/README.md#-docker--kubernetes-deployment)
+- **Frontend Dashboard**: See [d3-frontend-dashboard/DEPLOY.md](../d3-frontend-dashboard/DEPLOY.md)
+
 ## System architecture (D2 in full Group D context)
 
 This diagram shows how **D2 (Data & Intelligence)** sits between **D1** (devices and edge), the **event bus**, **D3** (dashboards and real-time UX), and **D4** (platform, security, and observability). Arrows follow the main path: raw vitals → stream processing → features and models → persistence and APIs → clinicians and operators.
