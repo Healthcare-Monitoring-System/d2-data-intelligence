@@ -26,6 +26,81 @@ Migration job: d2-migrate
 
 On the EC2 host, use `sudo kubectl` unless you have copied the kubeconfig for your user.
 
+## Add Developer SSH Access
+
+Do not send anyone your `.pem` private key. The safer workflow is to create a separate Linux user for each developer and add only their public SSH key.
+
+Ask the developer to run this on their laptop:
+
+```bash
+ssh-keygen -t ed25519 -C "developer-name"
+cat ~/.ssh/id_ed25519.pub
+```
+
+They should send only the public key output. It will look like:
+
+```text
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIxxxxxxxx developer-name
+```
+
+On the EC2 server, create their user. Replace `devjohn` with the real username:
+
+```bash
+ssh ec2
+
+DEV_USER=devjohn
+sudo adduser "$DEV_USER"
+```
+
+Grant sudo only if the developer must administer Kubernetes, services, secrets, or system packages:
+
+```bash
+sudo usermod -aG sudo "$DEV_USER"
+```
+
+Add their public SSH key:
+
+```bash
+DEV_USER=devjohn
+DEV_PUBLIC_KEY='PASTE_DEVELOPER_PUBLIC_KEY_HERE'
+
+sudo mkdir -p "/home/$DEV_USER/.ssh"
+echo "$DEV_PUBLIC_KEY" | sudo tee -a "/home/$DEV_USER/.ssh/authorized_keys"
+sudo chown -R "$DEV_USER:$DEV_USER" "/home/$DEV_USER/.ssh"
+sudo chmod 700 "/home/$DEV_USER/.ssh"
+sudo chmod 600 "/home/$DEV_USER/.ssh/authorized_keys"
+```
+
+If they need Docker access:
+
+```bash
+sudo usermod -aG docker "$DEV_USER"
+```
+
+They need to log out and log back in after being added to a group.
+
+The developer connects with:
+
+```bash
+ssh devjohn@52.77.254.88
+```
+
+Or they can add this to their own `~/.ssh/config`:
+
+```sshconfig
+Host medicare
+    HostName 52.77.254.88
+    User devjohn
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+```
+
+Then connect with:
+
+```bash
+ssh medicare
+```
+
 ## Check Status
 
 ```bash
