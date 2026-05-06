@@ -4,7 +4,7 @@ Use this guide to manage the D2 data intelligence stack on the AWS EC2 k3s serve
 
 ## Cluster Basics
 
-Run commands from your laptop through the SSH alias:
+From your laptop, enter the EC2 server once:
 
 ```bash
 ssh ec2
@@ -24,7 +24,7 @@ InfluxDB service: d2-influxdb
 Migration job: d2-migrate
 ```
 
-On the EC2 host, use `sudo kubectl` unless you have copied the kubeconfig for your user.
+After you are inside the EC2 server, run the rest of the server commands directly. Use `sudo kubectl` unless you have copied the kubeconfig for your user.
 
 ## Add Developer SSH Access
 
@@ -46,10 +46,8 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIxxxxxxxx developer-name
 On the EC2 server, create their user. Replace `devjohn` with the real username:
 
 ```bash
-ssh ec2
-
 DEV_USER=devjohn
-sudo adduser "$DEV_USER"
+sudo adduser --disabled-password --gecos "" "$DEV_USER"
 ```
 
 Grant sudo only if the developer must administer Kubernetes, services, secrets, or system packages:
@@ -62,10 +60,9 @@ Add their public SSH key:
 
 ```bash
 DEV_USER=devjohn
-DEV_PUBLIC_KEY='PASTE_DEVELOPER_PUBLIC_KEY_HERE'
 
 sudo mkdir -p "/home/$DEV_USER/.ssh"
-echo "$DEV_PUBLIC_KEY" | sudo tee -a "/home/$DEV_USER/.ssh/authorized_keys"
+echo "PASTE_DEVELOPER_PUBLIC_KEY_HERE" | sudo tee -a "/home/$DEV_USER/.ssh/authorized_keys"
 sudo chown -R "$DEV_USER:$DEV_USER" "/home/$DEV_USER/.ssh"
 sudo chmod 700 "/home/$DEV_USER/.ssh"
 sudo chmod 600 "/home/$DEV_USER/.ssh/authorized_keys"
@@ -88,7 +85,7 @@ ssh devjohn@52.77.254.88
 Or they can add this to their own `~/.ssh/config`:
 
 ```sshconfig
-Host medicare
+Host ec2
     HostName 52.77.254.88
     User devjohn
     IdentityFile ~/.ssh/id_ed25519
@@ -98,18 +95,18 @@ Host medicare
 Then connect with:
 
 ```bash
-ssh medicare
+ssh ec2
 ```
 
 ## Check Status
 
 ```bash
-ssh ec2 "sudo kubectl get applications -n argocd"
-ssh ec2 "sudo kubectl get app d2-data-intelligence -n argocd"
-ssh ec2 "sudo kubectl get pods -n d2 -o wide"
-ssh ec2 "sudo kubectl get svc -n d2"
-ssh ec2 "sudo kubectl get pvc -n d2"
-ssh ec2 "sudo kubectl get secret -n d2"
+sudo kubectl get applications -n argocd
+sudo kubectl get app d2-data-intelligence -n argocd
+sudo kubectl get pods -n d2 -o wide
+sudo kubectl get svc -n d2
+sudo kubectl get pvc -n d2
+sudo kubectl get secret -n d2
 ```
 
 The normal pod set includes:
@@ -127,39 +124,39 @@ d2-migrate
 API logs:
 
 ```bash
-ssh ec2 "sudo kubectl logs -n d2 deploy/d2-api -f --tail=100"
+sudo kubectl logs -n d2 deploy/d2-api -f --tail=100
 ```
 
 Worker logs:
 
 ```bash
-ssh ec2 "sudo kubectl logs -n d2 deploy/d2-worker -f --tail=100"
+sudo kubectl logs -n d2 deploy/d2-worker -f --tail=100
 ```
 
 PostgreSQL logs:
 
 ```bash
-ssh ec2 "sudo kubectl logs -n d2 pod/d2-postgres-0 --tail=100"
+sudo kubectl logs -n d2 pod/d2-postgres-0 --tail=100
 ```
 
 InfluxDB logs:
 
 ```bash
-ssh ec2 "sudo kubectl logs -n d2 pod/d2-influxdb-0 --tail=100"
+sudo kubectl logs -n d2 pod/d2-influxdb-0 --tail=100
 ```
 
 Migration job logs:
 
 ```bash
-ssh ec2 "sudo kubectl logs -n d2 job/d2-migrate --tail=100"
+sudo kubectl logs -n d2 job/d2-migrate --tail=100
 ```
 
 Describe failing pods and recent events:
 
 ```bash
-ssh ec2 "sudo kubectl describe pod -n d2 -l app=d2-api"
-ssh ec2 "sudo kubectl describe pod -n d2 -l app=d2-worker"
-ssh ec2 "sudo kubectl get events -n d2 --sort-by=.lastTimestamp | tail -80"
+sudo kubectl describe pod -n d2 -l app=d2-api
+sudo kubectl describe pod -n d2 -l app=d2-worker
+sudo kubectl get events -n d2 --sort-by=.lastTimestamp | tail -80
 ```
 
 ## Restart Or Sync
@@ -167,25 +164,25 @@ ssh ec2 "sudo kubectl get events -n d2 --sort-by=.lastTimestamp | tail -80"
 Restart API and worker:
 
 ```bash
-ssh ec2 "sudo kubectl rollout restart deployment/d2-api -n d2"
-ssh ec2 "sudo kubectl rollout restart deployment/d2-worker -n d2"
-ssh ec2 "sudo kubectl rollout status deployment/d2-api -n d2 --timeout=300s"
-ssh ec2 "sudo kubectl rollout status deployment/d2-worker -n d2 --timeout=300s"
+sudo kubectl rollout restart deployment/d2-api -n d2
+sudo kubectl rollout restart deployment/d2-worker -n d2
+sudo kubectl rollout status deployment/d2-api -n d2 --timeout=300s
+sudo kubectl rollout status deployment/d2-worker -n d2 --timeout=300s
 ```
 
 Ask Argo CD to refresh and reconcile D2. The app has automated sync enabled.
 
 ```bash
-ssh ec2 "sudo kubectl annotate app d2-data-intelligence -n argocd argocd.argoproj.io/refresh=hard --overwrite"
-ssh ec2 "sudo kubectl get app d2-data-intelligence -n argocd"
+sudo kubectl annotate app d2-data-intelligence -n argocd argocd.argoproj.io/refresh=hard --overwrite
+sudo kubectl get app d2-data-intelligence -n argocd
 ```
 
 Rerun the migration job:
 
 ```bash
-ssh ec2 "sudo kubectl delete job d2-migrate -n d2 --ignore-not-found=true"
-ssh ec2 "sudo kubectl annotate app d2-data-intelligence -n argocd argocd.argoproj.io/refresh=hard --overwrite"
-ssh ec2 "sudo kubectl logs -n d2 job/d2-migrate --tail=100"
+sudo kubectl delete job d2-migrate -n d2 --ignore-not-found=true
+sudo kubectl annotate app d2-data-intelligence -n argocd argocd.argoproj.io/refresh=hard --overwrite
+sudo kubectl logs -n d2 job/d2-migrate --tail=100
 ```
 
 ## Health Checks
@@ -193,7 +190,7 @@ ssh ec2 "sudo kubectl logs -n d2 job/d2-migrate --tail=100"
 Run internal cluster checks:
 
 ```bash
-ssh ec2 'sudo kubectl run d2-health-check --rm -i --restart=Never --image=curlimages/curl:8.17.0 -- sh -c "curl -fsS http://d2-api.d2.svc.cluster.local:8000/live && echo; curl -fsS http://d2-api.d2.svc.cluster.local:8000/ready && echo"'
+sudo kubectl run d2-health-check --rm -i --restart=Never --image=curlimages/curl:8.17.0 -- sh -c "curl -fsS http://d2-api.d2.svc.cluster.local:8000/live && echo; curl -fsS http://d2-api.d2.svc.cluster.local:8000/ready && echo"
 ```
 
 Port-forward the D2 API to your laptop:
@@ -235,9 +232,9 @@ Password: value of DB_PASSWORD from d2-secrets
 Read the database credentials:
 
 ```bash
-ssh ec2 "sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_USER}' | base64 -d; echo"
-ssh ec2 "sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_NAME}' | base64 -d; echo"
-ssh ec2 "sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_PASSWORD}' | base64 -d; echo"
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_USER}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_NAME}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_PASSWORD}' | base64 -d; echo
 ```
 
 InfluxDB:
@@ -255,9 +252,9 @@ http://127.0.0.1:18086
 Read the InfluxDB credentials:
 
 ```bash
-ssh ec2 "sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.INFLUX_ADMIN_USER}' | base64 -d; echo"
-ssh ec2 "sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.INFLUX_ADMIN_PASSWORD}' | base64 -d; echo"
-ssh ec2 "sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.INFLUX_TOKEN}' | base64 -d; echo"
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.INFLUX_ADMIN_USER}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.INFLUX_ADMIN_PASSWORD}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.INFLUX_TOKEN}' | base64 -d; echo
 ```
 
 InfluxDB defaults from the Kubernetes config:
@@ -272,20 +269,20 @@ Bucket: vitals
 Check that the Kafka certificate secret exists:
 
 ```bash
-ssh ec2 "sudo kubectl get secret kafka-certs -n d2"
+sudo kubectl get secret kafka-certs -n d2
 ```
 
 Check model checkpoints on the node:
 
 ```bash
-ssh ec2 "sudo find /var/lib/d2/checkpoints -maxdepth 1 -type f -printf '%f %s bytes\n'"
+sudo find /var/lib/d2/checkpoints -maxdepth 1 -type f -printf '%f %s bytes\n'
 ```
 
 ## Useful Debug Commands
 
 ```bash
-ssh ec2 "sudo kubectl top pods -n d2"
-ssh ec2 "sudo kubectl top node"
-ssh ec2 "sudo kubectl describe app d2-data-intelligence -n argocd"
-ssh ec2 "sudo kubectl get deploy/d2-api -n d2 -o yaml"
+sudo kubectl top pods -n d2
+sudo kubectl top node
+sudo kubectl describe app d2-data-intelligence -n argocd
+sudo kubectl get deploy/d2-api -n d2 -o yaml
 ```
