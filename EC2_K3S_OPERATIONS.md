@@ -28,58 +28,53 @@ After you are inside the EC2 server, run the rest of the server commands directl
 
 ## Add Developer SSH Access
 
-Do not send anyone your `.pem` private key. The safer workflow is to create a separate Linux user for each developer and add only their public SSH key.
+Use the same Linux user for every developer:
+
+```text
+ubuntu
+```
+
+Do not send anyone your `.pem` private key, and do not ask for a teammate's private key. Each developer keeps their own private key on their laptop. Add only their public SSH key to the existing `ubuntu` user.
+
+### Step 1: Ask for their public key only
 
 Ask the developer to run this on their laptop:
 
 ```bash
-ssh-keygen -t ed25519 -C "developer-name"
 cat ~/.ssh/id_ed25519.pub
 ```
 
-They should send only the public key output. It will look like:
+They should send output like:
 
 ```text
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIxxxxxxxx developer-name
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIxxxxx tharaka
 ```
 
-On the EC2 server, create their user. Replace `devjohn` with the real username:
+### Step 2: Add their key to the ubuntu user
+
+Run this on the EC2 instance:
 
 ```bash
-DEV_USER=devjohn
-sudo adduser --disabled-password --gecos "" "$DEV_USER"
+sudo mkdir -p /home/ubuntu/.ssh
+sudo nano /home/ubuntu/.ssh/authorized_keys
 ```
 
-Grant sudo only if the developer must administer Kubernetes, services, secrets, or system packages:
+Paste their public key on a new line, then save with `CTRL + O`, `Enter`, `CTRL + X`.
+
+Fix permissions:
 
 ```bash
-sudo usermod -aG sudo "$DEV_USER"
+sudo chown -R ubuntu:ubuntu /home/ubuntu/.ssh
+sudo chmod 700 /home/ubuntu/.ssh
+sudo chmod 600 /home/ubuntu/.ssh/authorized_keys
 ```
 
-Add their public SSH key:
+### Step 3: They connect
+
+They use:
 
 ```bash
-DEV_USER=devjohn
-
-sudo mkdir -p "/home/$DEV_USER/.ssh"
-echo "PASTE_DEVELOPER_PUBLIC_KEY_HERE" | sudo tee -a "/home/$DEV_USER/.ssh/authorized_keys"
-sudo chown -R "$DEV_USER:$DEV_USER" "/home/$DEV_USER/.ssh"
-sudo chmod 700 "/home/$DEV_USER/.ssh"
-sudo chmod 600 "/home/$DEV_USER/.ssh/authorized_keys"
-```
-
-If they need Docker access:
-
-```bash
-sudo usermod -aG docker "$DEV_USER"
-```
-
-They need to log out and log back in after being added to a group.
-
-The developer connects with:
-
-```bash
-ssh devjohn@52.77.254.88
+ssh ubuntu@52.77.254.88
 ```
 
 Or they can add this to their own `~/.ssh/config`:
@@ -87,7 +82,7 @@ Or they can add this to their own `~/.ssh/config`:
 ```sshconfig
 Host ec2
     HostName 52.77.254.88
-    User devjohn
+    User ubuntu
     IdentityFile ~/.ssh/id_ed25519
     IdentitiesOnly yes
 ```
