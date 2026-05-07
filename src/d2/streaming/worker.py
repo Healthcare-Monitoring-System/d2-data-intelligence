@@ -497,6 +497,12 @@ def _process_one(
     if db_row.get("overall_status") == "critical" or db_row.get("is_falling"):
         alert = build_alert(db_row)
         loop.run_until_complete(_persist_alert(session_maker, alert))
+        log.info(
+            "alert created device_id=%s patient_id=%s reason=%s",
+            alert.get("device_id"),
+            alert.get("patient_id"),
+            alert.get("reason"),
+        )
         ALERT_DELIVERY_ATTEMPTS.labels(topic=settings.kafka_topic_alerts).inc()
         try:
             future = producer.send(

@@ -18,6 +18,10 @@ vitaldb>=1.4
 
 # Streaming (member: Kafka track)
 kafka-python>=2.0
+aiokafka>=0.10
+
+# Real-time alerts (Socket.IO)
+python-socketio>=5.11
 
 # Time-series (InfluxDB 2.x — worker vitals writes)
 influxdb-client>=1.38,<2

@@ -322,6 +322,7 @@ _LIST_ALERTS_LIVE = text(
     FROM alerts a
     LEFT JOIN patients p ON p.id = a.patient_id
     LEFT JOIN users u ON u.id = p.user_id
+    WHERE (CAST(:patient_id AS INTEGER) IS NULL OR a.patient_id = CAST(:patient_id AS INTEGER))
     ORDER BY a.ts DESC
     LIMIT :limit
     """
@@ -505,10 +506,23 @@ async def fetch_vitals_for_patient_range(
     return [dict(r) for r in result.mappings().all()]
 
 
-async def list_live_alerts(session: AsyncSession, limit: int = 500) -> list[dict[str, Any]]:
-    result = await session.execute(_LIST_ALERTS_LIVE, {"limit": limit})
+async def list_live_alerts(session: AsyncSession, limit: int = 500, patient_id: int | None = None) -> list[dict[str, Any]]:
+    result = await session.execute(_LIST_ALERTS_LIVE, {"limit": limit, "patient_id": patient_id})
     return [dict(r) for r in result.mappings().all()]
 
+
+_FETCH_PATIENT_ID_BY_AUTH_SUBJECT = text(
+    """
+    SELECT id
+    FROM patients
+    WHERE auth_subject_id = :auth_subject_id
+    """
+)
+
+async def fetch_patient_id_by_auth_subject(session: AsyncSession, auth_subject_id: int) -> int | None:
+    result = await session.execute(_FETCH_PATIENT_ID_BY_AUTH_SUBJECT, {"auth_subject_id": auth_subject_id})
+    row = result.scalar_one_or_none()
+    return int(row) if row else None
 
 async def acknowledge_alert(session: AsyncSession, alert_id: int) -> bool:
     result = await session.execute(_ACK_ALERT, {"id": alert_id})
