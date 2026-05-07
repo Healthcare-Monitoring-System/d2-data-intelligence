@@ -9,6 +9,8 @@ resources:
   - postgres.yaml
   - influxdb.yaml
   - api-deployment.yaml
+  - api-ingress.yaml
+  - api-ingress-tls.yaml
   - api-service.yaml
   - api-servicemonitor.yaml
   - migrate-job.yaml
