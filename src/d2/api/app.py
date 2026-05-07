@@ -153,7 +153,7 @@ def _register_socket_handlers(
         if isinstance(payload, dict):
             room_id = payload.get("roomId") or payload.get("room_id")
         if room_id:
-            socket_server.enter_room(sid, str(room_id))
+            await socket_server.enter_room(sid, str(room_id))
             log.info("[Socket] %s joined room=%s", sid, room_id)
 
     @socket_server.on("leave_room")
@@ -162,7 +162,7 @@ def _register_socket_handlers(
         if isinstance(payload, dict):
             room_id = payload.get("roomId") or payload.get("room_id")
         if room_id:
-            socket_server.leave_room(sid, str(room_id))
+            await socket_server.leave_room(sid, str(room_id))
             log.info("[Socket] %s left room=%s", sid, room_id)
 
 

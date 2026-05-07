@@ -21,11 +21,11 @@ router = APIRouter()
     "/alerts",
     response_model=list[LiveAlert],
     tags=["alerts"],
-    dependencies=[Depends(require_roles("doctor", "admin", "patient"))],
+    dependencies=[require_roles("doctor", "admin", "patient")],
 )
 async def get_alerts(
     session: DbSession,
-    user: dict = Depends(require_roles("doctor", "admin", "patient")),
+    user: dict = require_roles("doctor", "admin", "patient"),
     patient_id: int | None = None,
     limit: int = 500
 ) -> list[LiveAlert]:
@@ -52,9 +52,9 @@ async def get_alerts(
     "/alerts/{alert_id}/acknowledge",
     response_model=AcknowledgeAlertResponse,
     tags=["alerts"],
-    dependencies=[Depends(require_roles("doctor", "admin"))],
+    dependencies=[require_roles("doctor", "admin")],
 )
-async def acknowledge_alert(alert_id: str, session: DbSession, user: dict = Depends(require_roles("doctor", "admin"))) -> AcknowledgeAlertResponse:
+async def acknowledge_alert(alert_id: str, session: DbSession, user: dict = require_roles("doctor", "admin")) -> AcknowledgeAlertResponse:
     try:
         aid = int(alert_id)
     except ValueError as exc:
