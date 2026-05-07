@@ -10,5 +10,6 @@ resources:
   - influxdb.yaml
   - api-deployment.yaml
   - api-service.yaml
+  - api-servicemonitor.yaml
   - migrate-job.yaml
   - worker-deployment.yaml
