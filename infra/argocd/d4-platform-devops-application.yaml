@@ -6,9 +6,9 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: git@github.com:Healthcare-Monitoring-System/d4-platform-devops.git
+    repoURL: git@github.com:Healthcare-Monitoring-System/d2-data-intelligence.git
     targetRevision: main
-    path: infra/k8s/base
+    path: infra/k8s/d4-platform-devops
   destination:
     server: https://kubernetes.default.svc
     namespace: d2
