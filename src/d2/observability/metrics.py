@@ -28,6 +28,23 @@ ALERTS_EMITTED = Counter(
     labelnames=("severity",),
 )
 
+ALERTS_DELIVERED = Counter(
+    "d2_alerts_delivered_total",
+    "Alerts broadcast to Socket.IO clients.",
+    labelnames=("severity",),
+)
+
+ALERTS_DELIVERY_FAILED = Counter(
+    "d2_alerts_delivery_failed_total",
+    "Alert broadcast failures (Socket.IO).",
+    labelnames=("severity",),
+)
+
+ALERTS_ACKNOWLEDGED = Counter(
+    "d2_alerts_acknowledged_total",
+    "Alerts acknowledged by a clinician.",
+)
+
 PROCESSING_SECONDS = Histogram(
     "d2_processing_seconds",
     "End-to-end time to handle one D1 message (parse -> features -> score -> persist -> publish).",

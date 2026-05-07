@@ -83,6 +83,8 @@ class Settings(BaseSettings):
     # Auth — OIDC/PKCE session management (session_id stored in secure cookie)
     session_secret_key: str = os.getenv("SESSION_SECRET_KEY", "dev-key-not-secure")  # MUST override in production
     cors_allow_origins: str = os.getenv("CORS_ALLOW_ORIGINS", "http://localhost:3000")  # Comma-separated list
+    socketio_require_auth: bool = True
+    socketio_allow_origins: str | None = os.getenv("SOCKETIO_ALLOW_ORIGINS")
 
     @model_validator(mode="after")
     def ensure_asyncpg_driver_in_database_url(self) -> Self:
