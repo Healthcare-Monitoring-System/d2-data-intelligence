@@ -36,6 +36,10 @@ from d2.observability.metrics import (
     MESSAGES_FAILED,
     MESSAGES_PROCESSED,
     PROCESSING_SECONDS,
+
+    ML_PREDICTIONS_TOTAL,
+    ML_RISK_LEVEL_CHANGES,
+    ML_INFERENCE_SECONDS,
 )
 from d2.streaming.kafka_io import create_consumer, create_producer
 
@@ -45,6 +49,8 @@ log = logging.getLogger(__name__)
 
 # Per-device history for the 1h feature window. 4000 ≈ 67 minutes at 1Hz with headroom.
 _HISTORY_MAXLEN = 4000
+
+_PREVIOUS_RISK_LEVELS: dict[str, str] = {}
 
 
 def normalize(value: dict[str, Any]) -> dict[str, Any]:
@@ -201,7 +207,10 @@ def _process_one(
     score: dict[str, Any] = {}
     if model is not None:
         try:
-            score = inference.score_window(features, model) or {}
+            with ML_INFERENCE_SECONDS.time():
+                score = inference.score_window(features, model) or {}
+
+            ML_PREDICTIONS_TOTAL.inc()
         except Exception:
             log.exception("score_window failed; falling back to thresholds")
             MESSAGES_FAILED.labels(
@@ -209,6 +218,19 @@ def _process_one(
             ).inc()
 
     db_row = to_db_row(row, features, score, settings.model_version)
+
+    device_id = row["device_id"]
+
+    old_level = _PREVIOUS_RISK_LEVELS.get(device_id)
+    new_level = db_row.get("overall_status")
+
+    if old_level is not None and new_level is not None and old_level != new_level:
+        ML_RISK_LEVEL_CHANGES.labels(
+            from_level=old_level,
+            to_level=new_level,
+        ).inc()
+
+    _PREVIOUS_RISK_LEVELS[device_id] = new_level
 
     loop.run_until_complete(_persist_reading(session_maker, db_row))
 

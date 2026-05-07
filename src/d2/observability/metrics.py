@@ -33,3 +33,19 @@ PROCESSING_SECONDS = Histogram(
     "End-to-end time to handle one D1 message (parse -> features -> score -> persist -> publish).",
     buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
 )
+
+ML_PREDICTIONS_TOTAL = Counter(
+    "ml_predictions_total",
+    "Total number of ML predictions generated"
+)
+
+ML_RISK_LEVEL_CHANGES = Counter(
+    "ml_risk_level_changes_total",
+    "Risk level transitions",
+    ["from_level", "to_level"]
+)
+
+ML_INFERENCE_SECONDS = Histogram(
+    "ml_inference_seconds",
+    "Time spent performing ML inference"
+)
