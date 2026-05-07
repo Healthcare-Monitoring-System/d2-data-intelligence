@@ -1,0 +1,44 @@
+# Prometheus Configuration - Light Version
+# Optimized for limited storage (5-7 day retention instead of 15)
+
+global:
+  scrape_interval: 30s        # Scrape every 30 seconds (instead of 15s)
+  evaluation_interval: 30s    # Evaluate every 30 seconds
+  external_labels:
+    monitor: 'healthcare-light'
+
+# Data retention - Light version uses 5 days
+# This significantly reduces disk usage
+# --storage.tsdb.retention.time=5d (via Docker flags)
+
+scrape_configs:
+  # Backend API
+  - job_name: 'backend'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['localhost:8000']
+        labels:
+          instance: 'backend-local'
+
+  # D2 API (if running in Docker)
+  - job_name: 'd2-api'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['d2-api:8000']
+        labels:
+          instance: 'd2-api-local'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: localhost:9090
+
+# Alerting rules (optional, light version)
+rule_files: []
+  # - "prometheus-rules-light.yml"
