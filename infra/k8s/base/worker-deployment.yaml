@@ -14,7 +14,8 @@ spec:
     spec:
       initContainers:
         - name: init-checkpoints-perms
-          image: busybox:1.36
+          image: public.ecr.aws/docker/library/busybox:1.36
+          imagePullPolicy: IfNotPresent
           command:
             - sh
             - -c
