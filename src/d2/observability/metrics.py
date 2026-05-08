@@ -95,3 +95,23 @@ ML_INFERENCE_SECONDS = Histogram(
     "ml_inference_seconds",
     "Time spent performing ML inference"
 )
+
+# Model-specific metrics (separate MLP vs LSTM)
+D2_MODEL_PREDICTIONS_TOTAL = Counter(
+    "d2_model_predictions_total",
+    "Total number of model predictions generated (by model).",
+    labelnames=("model",),
+)
+
+D2_MODEL_INFERENCE_SECONDS = Histogram(
+    "d2_model_inference_seconds",
+    "Time spent performing model inference (by model).",
+    labelnames=("model",),
+    buckets=(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5),
+)
+
+D2_MODEL_INFERENCE_FAILURES_TOTAL = Counter(
+    "d2_model_inference_failures_total",
+    "Number of model inference failures (by model).",
+    labelnames=("model", "stage"),
+)

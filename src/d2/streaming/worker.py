@@ -51,6 +51,9 @@ from d2.observability.metrics import (
     ML_PREDICTIONS_TOTAL,
     ML_RISK_LEVEL_CHANGES,
     ML_INFERENCE_SECONDS,
+    D2_MODEL_PREDICTIONS_TOTAL,
+    D2_MODEL_INFERENCE_SECONDS,
+    D2_MODEL_INFERENCE_FAILURES_TOTAL,
     VITALS_RECEIVED,
     VITALS_REJECTED,
 )
@@ -378,11 +381,13 @@ def _process_one(
     if model is not None:
         try:
             with ML_INFERENCE_SECONDS.time():
-                score = inference.score_window(features, model) or {}
-
+                with D2_MODEL_INFERENCE_SECONDS.labels(model="mlp").time():
+                    score = inference.score_window(features, model) or {}
             ML_PREDICTIONS_TOTAL.inc()
+            D2_MODEL_PREDICTIONS_TOTAL.labels(model="mlp").inc()
         except Exception:
             log.exception("score_window failed; falling back to thresholds")
+            D2_MODEL_INFERENCE_FAILURES_TOTAL.labels(model="mlp", stage="score_window").inc()
             MESSAGES_FAILED.labels(
                 topic=settings.kafka_topic_vitals_raw, stage="score"
             ).inc()
@@ -447,12 +452,14 @@ def _process_one(
             try:
                 lstm_age = float(dem["age"]) if dem.get("age") is not None else None
                 lstm_sex = float(dem["gender_num"]) if dem.get("gender_num") is not None else None
-                future_score = inference.score_sequence(
-                    hist_list,
-                    lstm_model,
-                    age=lstm_age,
-                    sex_encoded=lstm_sex,
-                )
+                with D2_MODEL_INFERENCE_SECONDS.labels(model="lstm").time():
+                    future_score = inference.score_sequence(
+                        hist_list,
+                        lstm_model,
+                        age=lstm_age,
+                        sex_encoded=lstm_sex,
+                    )
+                D2_MODEL_PREDICTIONS_TOTAL.labels(model="lstm").inc()
                 lstm_horizon = int(lstm_model.horizon_min)
                 lstm_key = (row["device_id"], "lstm_risk", lstm_horizon)
                 lstm_level = _norm_risk_level(future_score.get("future_risk_level"))
@@ -480,6 +487,7 @@ def _process_one(
                     _prediction_mark_persisted(lstm_key, lstm_level)
             except Exception:
                 log.exception("LSTM score_sequence failed — skipping future prediction")
+                D2_MODEL_INFERENCE_FAILURES_TOTAL.labels(model="lstm", stage="score_sequence").inc()
                 MESSAGES_FAILED.labels(
                     topic=settings.kafka_topic_vitals_raw, stage="lstm_score"
                 ).inc()
