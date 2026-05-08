@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: d2-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: d2-api
+  template:
+    metadata:
+      labels:
+        app: d2-api
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
+          imagePullPolicy: Always
+          command:
+            - uvicorn
+            - d2.api.app:app
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8000"
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: d2-config
+            - secretRef:
+                name: d2-secrets
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /live
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 30

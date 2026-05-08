@@ -18,25 +18,27 @@ class MotionDataV1(BaseModel):
 
 
 class V1VitalReading(BaseModel):
-    """Vital reading from database (v1 API response shape).
+    """Vital reading from model_predictions (v1 API response shape).
 
-    This matches the vitals_readings table schema, not the D3 integration format.
+    Raw time-series readings live in InfluxDB; this view is derived from
+    model_predictions. Vitals columns (pulse, blood_oxygen, temperature) are
+    returned as NULL — fetch from InfluxDB directly for the raw sensor values.
     """
 
     device_id: str = Field(..., description="Device ID")
     ts: datetime = Field(..., description="Timestamp of reading")
-    pulse: int = Field(..., description="Heart rate in BPM")
-    blood_oxygen: float = Field(..., description="SpO2 percentage")
-    temperature: float = Field(..., description="Temperature in Celsius")
-    is_falling: bool = Field(..., description="Whether fall detected")
-    is_moving: bool = Field(..., description="Whether user moving")
-    contact_ok: bool = Field(..., description="Whether contact OK")
-    hr_status: str = Field(..., description="Heart rate status")
-    spo2_status: str = Field(..., description="SpO2 status")
-    temp_status: str = Field(..., description="Temperature status")
-    overall_status: str = Field(..., description="Overall health status")
-    risk_score: Optional[float] = Field(None, description="Risk score")
-    model_version: str = Field(..., description="Model version used")
+    pulse: Optional[int] = Field(None, description="Heart rate in BPM; null = no contact")
+    blood_oxygen: Optional[float] = Field(None, description="SpO2 %; null = no contact")
+    temperature: Optional[float] = Field(None, description="Temperature °C; null = probe off body")
+    is_falling: bool = Field(False, description="Whether fall detected")
+    is_moving: bool = Field(False, description="Whether user moving")
+    contact_ok: bool = Field(False, description="Whether contact OK")
+    hr_status: Optional[str] = Field(None, description="Heart rate status")
+    spo2_status: Optional[str] = Field(None, description="SpO2 status")
+    temp_status: Optional[str] = Field(None, description="Temperature status")
+    overall_status: Optional[str] = Field(None, description="Overall health status")
+    risk_score: Optional[float] = Field(None, description="MLP current risk score (0–1)")
+    model_version: Optional[str] = Field(None, description="Model version used for scoring")
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
