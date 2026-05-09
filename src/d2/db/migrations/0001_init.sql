@@ -27,6 +27,7 @@ DROP TABLE IF EXISTS patients CASCADE;
 DROP TABLE IF EXISTS users CASCADE;
 DROP TABLE IF EXISTS devices CASCADE;
 DROP TABLE IF EXISTS organizations CASCADE;
+DROP TABLE IF EXISTS critical_thresholds CASCADE;
 
 DROP TYPE IF EXISTS assign_request_status CASCADE;
 DROP TYPE IF EXISTS audit_action_category CASCADE;
@@ -80,9 +81,6 @@ CREATE TABLE organizations (
 -- ---------------------------------------------------------------------------
 CREATE TABLE users (
     id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    email            TEXT NOT NULL UNIQUE,
-    first_name       TEXT NOT NULL,
-    last_name        TEXT NOT NULL,
     role             user_role NOT NULL,
     avatar_url       TEXT,
     organization_id  BIGINT REFERENCES organizations (id) ON DELETE SET NULL,
@@ -96,6 +94,16 @@ CREATE TABLE users (
 
 CREATE INDEX ix_users_org ON users (organization_id);
 CREATE INDEX ix_users_role ON users (role);
+
+-- ---------------------------------------------------------------------------
+-- critical_thresholds
+-- ---------------------------------------------------------------------------
+CREATE TABLE critical_thresholds (
+    Id           BIGSERIAL PRIMARY KEY,
+    vital        TEXT NOT NULL,
+    min          REAL,
+    max          REAL
+);
 
 -- ---------------------------------------------------------------------------
 -- doctor — clinical profile row
