@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     # Observability
     worker_metrics_enabled: bool = True
     worker_metrics_host: str = "0.0.0.0"
-    worker_metrics_port: int = 9102
+    worker_metrics_port: int = 8001
 
     # Optional Keycloak checks (D4 will supply values)
     keycloak_well_known_url: str | None = None
@@ -103,9 +103,6 @@ class Settings(BaseSettings):
         elif raw.startswith("postgres://"):
             self.database_url = "postgresql+asyncpg://" + raw.removeprefix("postgres://")
         return self
-
-    # Observability — port the worker exposes Prometheus metrics on. Set to 0 to disable.
-    worker_metrics_port: int = 8001
 
 
 @lru_cache
