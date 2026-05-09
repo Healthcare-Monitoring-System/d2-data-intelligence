@@ -30,6 +30,9 @@ spec:
         - name: worker
           image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-56ee2d79d56ca16500e4394504b5713d65b62abd
           imagePullPolicy: Always
+          ports:
+            - name: metrics
+              containerPort: 8001
           command:
             - python
             - -m
