@@ -1,0 +1,16 @@
+# Prometheus Operator: scrape d2-worker /metrics when release label matches the kube-stack.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: d2-worker
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app: d2-worker
+      d2-metrics: worker
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
