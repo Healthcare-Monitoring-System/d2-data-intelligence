@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: api
-          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-eef464eed661a24cb3c9f5c6d4c214e894c0034e
+          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-67db1b00055570b6e2b60d754b689ab66f6c2ce8
           imagePullPolicy: Always
           command:
             - uvicorn
