@@ -10,6 +10,8 @@ resources:
   - postgres-public-service.yaml
   - influxdb.yaml
   - influxdb-public-service.yaml
+  - influxdb-ingress.yaml
+  - influxdb-ingress-tls.yaml
   - api-deployment.yaml
   - api-ingress.yaml
   - api-ingress-tls.yaml

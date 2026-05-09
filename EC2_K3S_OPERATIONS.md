@@ -444,6 +444,55 @@ INFLUX_TOKEN from d2-secrets
 - Cloudflare does not proxy TCP unless you use Spectrum. Use DNS-only records.
 - Keep PostgreSQL SSL/TLS enabled for internet access and prefer allow-listing trusted IPs.
 
+## InfluxDB Without Port (Ingress on 80/443)
+
+The repo now includes an InfluxDB ingress so you can use `http://influx.medipulse.life/` or `https://influx.medipulse.life/` (if TLS is configured).
+
+### 1) Apply the ingress
+
+```bash
+sudo kubectl annotate app d2-data-intelligence -n argocd argocd.argoproj.io/refresh=hard --overwrite
+sudo kubectl get ingress -n d2 | grep d2-influxdb
+```
+
+### 2) Cloudflare DNS (HTTP/HTTPS)
+
+Add or confirm the `A` record for `influx.medipulse.life` points to the EC2 public IP.
+
+```text
+influx.medipulse.life   A   EC2_PUBLIC_IP
+```
+
+You may use **DNS only** until TLS is confirmed, then switch to proxied if desired.
+
+### 3) AWS Security Group (recommended)
+
+Instead of UFW, open ports in the EC2 **security group**:
+
+1. EC2 → Instances → select your instance
+2. Security → click the attached security group
+3. Inbound rules → Edit inbound rules
+4. Add rules:
+    - HTTP  (TCP 80)   Source: your IP or 0.0.0.0/0
+    - HTTPS (TCP 443)  Source: your IP or 0.0.0.0/0
+5. Save
+
+If you still need the NodePort exposure, also allow TCP 30432 and 30886.
+
+### 4) Quick checks
+
+From the EC2 node:
+
+```bash
+curl -fsS http://127.0.0.1:8086/health
+```
+
+From your laptop:
+
+```bash
+curl -fsS http://influx.medipulse.life/health
+```
+
 ## Kafka Certs And Model Files
 
 Check that the Kafka certificate secret exists:
