@@ -81,6 +81,10 @@ CREATE TABLE organizations (
 -- ---------------------------------------------------------------------------
 CREATE TABLE users (
     id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    email            TEXT NOT NULL UNIQUE,
+    keycloak_sub     TEXT UNIQUE,
+    first_name       TEXT NOT NULL,
+    last_name        TEXT NOT NULL,
     role             user_role NOT NULL,
     avatar_url       TEXT,
     organization_id  BIGINT REFERENCES organizations (id) ON DELETE SET NULL,
@@ -292,4 +296,3 @@ CREATE TABLE assign_req (
 );
 
 CREATE INDEX ix_assign_req_org_status ON assign_req (org_id, status, created_at DESC);
-

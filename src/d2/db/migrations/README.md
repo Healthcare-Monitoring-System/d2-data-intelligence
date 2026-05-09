@@ -7,6 +7,16 @@
 - **Destructive on every run:** drops the D2 tables and enum types it owns (plus legacy names like `vitals_readings`, `doctors`, `alert_notifications`) and recreates the greenfield schema. **All data in those objects is removed** each time migrate runs.
 - Use for **local Docker** / disposable dev DBs. **Do not** point this at production with live data unless you intend a full reset.
 
+**`0002_medipulse_admin_demo_seed.sql`**
+
+- Idempotent admin/demo seed for frontend dashboard testing.
+- Does not delete real rows and does not touch real Keycloak login users.
+- Demo boundary:
+  - organization: `MediPulse Demo Hospital`
+  - emails: `@demo.medipulse.local`
+  - devices: `DEMO-DEVICE-*`
+- Demo users keep `keycloak_sub = NULL` unless you later create matching demo Keycloak accounts.
+
 **Adding changes**
 
 - Prefer a new file **`0002_*.sql`** for incremental changes once you need to preserve data.
