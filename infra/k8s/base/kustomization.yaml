@@ -7,6 +7,7 @@ resources:
   - namespace.yaml
   - configmap.yaml
   - postgres.yaml
+  - postgres-lb-service.yaml
   - postgres-public-service.yaml
   - influxdb.yaml
   - influxdb-public-service.yaml

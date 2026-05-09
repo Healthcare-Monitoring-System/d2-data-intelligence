@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: d2-postgres-lb
+  labels:
+    app: d2-postgres
+spec:
+  type: LoadBalancer
+  selector:
+    app: d2-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432

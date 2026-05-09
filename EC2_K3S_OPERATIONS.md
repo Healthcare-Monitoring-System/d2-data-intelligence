@@ -493,6 +493,71 @@ From your laptop:
 curl -fsS http://influx.medipulse.life/health
 ```
 
+## PostgreSQL Without Port (LoadBalancer on 5432)
+
+PostgreSQL is not HTTP, so there is no web ingress for it. To avoid specifying a custom port, this repo includes a **LoadBalancer** service that binds **5432** on the node. On k3s, the `EXTERNAL-IP` may stay `<pending>`, but k3s uses **klipper-lb** to open **5432** on the node anyway.
+
+### 1) Apply the LoadBalancer service
+
+```bash
+sudo kubectl annotate app d2-data-intelligence -n argocd argocd.argoproj.io/refresh=hard --overwrite
+sudo kubectl get svc -n d2 | grep d2-postgres-lb
+```
+
+Confirm the node is listening on 5432:
+
+```bash
+sudo ss -lntp | grep ':5432'
+```
+
+Expected:
+
+```text
+d2-postgres-lb   LoadBalancer   ...   5432:...../TCP
+```
+
+### 2) AWS security group
+
+Open inbound TCP **5432** to your EC2 instance (restrict to your team IPs if possible).
+
+### 3) Cloudflare DNS
+
+Add an A record (DNS only):
+
+```text
+pg.<your-domain>   A   EC2_PUBLIC_IP   DNS only
+```
+
+### 4) Connect with psql
+
+Get credentials from the Kubernetes secret:
+
+```bash
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_USER}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_NAME}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_PASSWORD}' | base64 -d; echo
+```
+
+Then connect (default port 5432, no explicit port needed):
+
+```bash
+psql -h pg.<your-domain> -U <DB_USER> -d <DB_NAME>
+```
+
+If SSL is not configured on Postgres, set:
+
+```bash
+PGSSLMODE=disable psql -h pg.<your-domain> -U <DB_USER> -d <DB_NAME>
+```
+
+Once connected, you can run SQL:
+
+```sql
+\dt
+SELECT now();
+SELECT * FROM patients LIMIT 5;
+```
+
 ## Kafka Certs And Model Files
 
 Check that the Kafka certificate secret exists:
