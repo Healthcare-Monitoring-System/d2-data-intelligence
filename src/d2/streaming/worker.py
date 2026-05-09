@@ -276,10 +276,6 @@ def run_worker() -> None:
     model = _try_load_model(settings)
     lstm_model = _try_load_lstm_model(settings)
 
-    print("Starting Prometheus metrics server...")
-    start_http_server(8001)
-    print("🚀 Prometheus metrics server running on port 8001")
-
     # One persistent event loop for the whole worker lifetime: asyncpg connections
     # are bound to the loop they were created on, so repeated asyncio.run() would
     # close their transport. Reusing a single loop fixes that.

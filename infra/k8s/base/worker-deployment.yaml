@@ -14,7 +14,8 @@ spec:
     spec:
       initContainers:
         - name: init-checkpoints-perms
-          image: busybox:1.36
+          image: public.ecr.aws/docker/library/busybox:1.36
+          imagePullPolicy: IfNotPresent
           command:
             - sh
             - -c
@@ -27,7 +28,7 @@ spec:
               mountPath: /checkpoints
       containers:
         - name: worker
-          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
+          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-a280ecc715a943d47c8b3ed635dc61e7f9f69704
           imagePullPolicy: Always
           command:
             - python
@@ -42,8 +43,14 @@ spec:
             - name: model-checkpoints
               mountPath: /app/checkpoints
               readOnly: true
+            - name: kafka-certs
+              mountPath: /app/infra/certs
+              readOnly: true
       volumes:
         - name: model-checkpoints
           hostPath:
             path: /var/lib/d2/checkpoints
             type: DirectoryOrCreate
+        - name: kafka-certs
+          secret:
+            secretName: kafka-certs

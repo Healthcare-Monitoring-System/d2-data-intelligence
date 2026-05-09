@@ -5,6 +5,8 @@ on:
     branches: [dev, main]
     tags:
       - "v*"
+    paths-ignore:
+      - "infra/k8s/**"
   pull_request:
     branches: [dev, main]
   workflow_dispatch:
@@ -15,7 +17,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
@@ -72,7 +74,7 @@ jobs:
           images: ghcr.io/healthcare-monitoring-system/d2-data-intelligence
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix=sha-
+            type=sha,prefix=sha-,format=long
             type=ref,event=tag
             type=raw,value=${{ inputs.image_tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.image_tag != '' }}
 
@@ -89,3 +91,23 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Pin Kubernetes manifests to immutable image tag
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE_TAG: sha-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          perl -0pi -e "s#image: ghcr\\.io/healthcare-monitoring-system/d2-data-intelligence:[^\\s]+#image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:${IMAGE_TAG}#g" \
+            infra/k8s/base/api-deployment.yaml \
+            infra/k8s/base/worker-deployment.yaml \
+            infra/k8s/base/migrate-job.yaml
+          if git diff --quiet -- infra/k8s/base/api-deployment.yaml infra/k8s/base/worker-deployment.yaml infra/k8s/base/migrate-job.yaml; then
+            echo "Manifests already use ${IMAGE_TAG}"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add infra/k8s/base/api-deployment.yaml infra/k8s/base/worker-deployment.yaml infra/k8s/base/migrate-job.yaml
+          git commit -m "chore: deploy d2 image ${IMAGE_TAG}"
+          git push

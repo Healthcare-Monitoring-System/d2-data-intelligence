@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: api
-          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:latest
+          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-a280ecc715a943d47c8b3ed635dc61e7f9f69704
           imagePullPolicy: Always
           command:
             - uvicorn
@@ -30,6 +30,10 @@ spec:
                 name: d2-config
             - secretRef:
                 name: d2-secrets
+          volumeMounts:
+            - name: kafka-certs
+              mountPath: /app/infra/certs
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /ready
@@ -42,3 +46,7 @@ spec:
               port: 8000
             initialDelaySeconds: 20
             periodSeconds: 30
+      volumes:
+        - name: kafka-certs
+          secret:
+            secretName: kafka-certs
