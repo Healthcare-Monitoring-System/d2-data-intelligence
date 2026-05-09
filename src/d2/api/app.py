@@ -98,6 +98,7 @@ def create_app() -> FastAPI:
     ) -> JSONResponse:
         log.warning("Database connection failed (%s): %s", label, exc)
         return JSONResponse(status_code=503, content=_DB_UNREACHABLE_BODY)
+        
 
     @app.exception_handler(OperationalError)
     async def _db_sa_error(request: Request, exc: OperationalError) -> JSONResponse:

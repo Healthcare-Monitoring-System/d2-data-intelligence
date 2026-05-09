@@ -48,6 +48,12 @@ from d2.observability.metrics import (
     MESSAGES_FAILED,
     MESSAGES_PROCESSED,
     PROCESSING_SECONDS,
+    ML_PREDICTIONS_TOTAL,
+    ML_RISK_LEVEL_CHANGES,
+    ML_INFERENCE_SECONDS,
+    D2_MODEL_PREDICTIONS_TOTAL,
+    D2_MODEL_INFERENCE_SECONDS,
+    D2_MODEL_INFERENCE_FAILURES_TOTAL,
     VITALS_RECEIVED,
     VITALS_REJECTED,
 )
@@ -151,6 +157,9 @@ def _prediction_should_persist(
         _prediction_db_nonempty.add(key)
         return False
     return True
+
+# Track per-device overall_status to record transitions for monitoring.
+_PREVIOUS_RISK_LEVELS: dict[str, str] = {}
 
 
 def normalize(value: dict[str, Any]) -> dict[str, Any]:
@@ -267,6 +276,10 @@ def run_worker() -> None:
     model = _try_load_model(settings)
     lstm_model = _try_load_lstm_model(settings)
 
+    print("Starting Prometheus metrics server...")
+    start_http_server(8001)
+    print("🚀 Prometheus metrics server running on port 8001")
+
     # One persistent event loop for the whole worker lifetime: asyncpg connections
     # are bound to the loop they were created on, so repeated asyncio.run() would
     # close their transport. Reusing a single loop fixes that.
@@ -367,15 +380,27 @@ def _process_one(
     score: dict[str, Any] = {}
     if model is not None:
         try:
-            score = inference.score_window(features, model) or {}
+            with ML_INFERENCE_SECONDS.time():
+                with D2_MODEL_INFERENCE_SECONDS.labels(model="mlp").time():
+                    score = inference.score_window(features, model) or {}
+            ML_PREDICTIONS_TOTAL.inc()
+            D2_MODEL_PREDICTIONS_TOTAL.labels(model="mlp").inc()
         except Exception:
             log.exception("score_window failed; falling back to thresholds")
+            D2_MODEL_INFERENCE_FAILURES_TOTAL.labels(model="mlp", stage="score_window").inc()
             MESSAGES_FAILED.labels(
                 topic=settings.kafka_topic_vitals_raw, stage="score"
             ).inc()
 
     db_row = to_db_row(row, features, score, settings.model_version)
     ANOMALY_RESULTS.labels(status=db_row.get("overall_status") or "unknown").inc()
+    device_id = row["device_id"]
+    old_level = _PREVIOUS_RISK_LEVELS.get(device_id)
+    new_level = db_row.get("overall_status")
+    if old_level is not None and new_level is not None and old_level != new_level:
+        ML_RISK_LEVEL_CHANGES.labels(from_level=old_level, to_level=new_level).inc()
+    if new_level is not None:
+        _PREVIOUS_RISK_LEVELS[device_id] = str(new_level)
 
     # Auto-register device on first sight (alerts table has FK to devices).
     loop.run_until_complete(_upsert_device(session_maker, row["device_id"]))
@@ -427,12 +452,14 @@ def _process_one(
             try:
                 lstm_age = float(dem["age"]) if dem.get("age") is not None else None
                 lstm_sex = float(dem["gender_num"]) if dem.get("gender_num") is not None else None
-                future_score = inference.score_sequence(
-                    hist_list,
-                    lstm_model,
-                    age=lstm_age,
-                    sex_encoded=lstm_sex,
-                )
+                with D2_MODEL_INFERENCE_SECONDS.labels(model="lstm").time():
+                    future_score = inference.score_sequence(
+                        hist_list,
+                        lstm_model,
+                        age=lstm_age,
+                        sex_encoded=lstm_sex,
+                    )
+                D2_MODEL_PREDICTIONS_TOTAL.labels(model="lstm").inc()
                 lstm_horizon = int(lstm_model.horizon_min)
                 lstm_key = (row["device_id"], "lstm_risk", lstm_horizon)
                 lstm_level = _norm_risk_level(future_score.get("future_risk_level"))
@@ -460,6 +487,7 @@ def _process_one(
                     _prediction_mark_persisted(lstm_key, lstm_level)
             except Exception:
                 log.exception("LSTM score_sequence failed — skipping future prediction")
+                D2_MODEL_INFERENCE_FAILURES_TOTAL.labels(model="lstm", stage="score_sequence").inc()
                 MESSAGES_FAILED.labels(
                     topic=settings.kafka_topic_vitals_raw, stage="lstm_score"
                 ).inc()

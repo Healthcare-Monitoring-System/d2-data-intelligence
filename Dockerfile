@@ -10,10 +10,10 @@ ENV VIRTUAL_ENV=/opt/venv \
 WORKDIR /build
 
 # Copy requirements and install Python dependencies. Pin Docker to the CPU
-# PyTorch wheel so CI/local builds do not pull the CUDA runtime stack.
+# PyTorch wheel so CI/local builds do not pull the CUDA runtime stack. ------> chang>>> ARG TORCH_VERSION=2.5.1+cpu
 RUN python -m venv "$VIRTUAL_ENV"
 COPY requirements.txt .
-ARG TORCH_VERSION=2.5.1+cpu
+ARG TORCH_VERSION=2.5.1
 RUN pip install --upgrade pip setuptools wheel \
     && pip install \
         --index-url https://download.pytorch.org/whl/cpu \

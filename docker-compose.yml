@@ -277,6 +277,35 @@ services:
       start_period: 90s
     restart: unless-stopped
 
+  #------------------------------
+  #Prometheus
+  #------------------------------
+
+  prometheus:
+    image: prom/prometheus
+    container_name: d2-prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    networks:
+      - d2-network
+    restart: unless-stopped
+
+  #------------------------------
+  #Grafana
+  #------------------------------
+
+
+  grafana:
+    image: grafana/grafana
+    container_name: d2-grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - d2-network
+    restart: unless-stopped
+
 volumes:
   postgres_data:
     driver: local
@@ -290,3 +319,4 @@ volumes:
 networks:
   d2-network:
     driver: bridge
+
