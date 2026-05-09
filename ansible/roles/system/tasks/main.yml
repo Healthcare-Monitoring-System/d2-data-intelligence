@@ -1,0 +1,45 @@
+---
+- name: Update apt cache and upgrade packages
+  apt:
+    update_cache: yes
+    upgrade: dist
+
+- name: Install required system packages
+  apt:
+    name:
+      - curl
+      - wget
+      - git
+      - jq
+      - ufw
+      - apt-transport-https
+      - ca-certificates
+      - software-properties-common
+    state: present
+
+- name: Setup UFW firewall rules
+  ufw:
+    rule: allow
+    port: '{{ item }}'
+    proto: tcp
+  loop:
+    - '22'
+    - '80'
+    - '443'
+    - '6443'   # K3s API
+    - '5432'   # Postgres LoadBalancer
+    - '8086'   # InfluxDB
+    - '30432'  # Postgres NodePort
+    - '30886'  # InfluxDB NodePort
+
+- name: Enable UFW
+  ufw:
+    state: enabled
+
+- name: Create D2 directories
+  file:
+    path: /var/lib/d2/checkpoints
+    state: directory
+    mode: '0755'
+    owner: ubuntu
+    group: ubuntu

@@ -1,0 +1,34 @@
+---
+- name: Check if K3s is already installed
+  stat:
+    path: /usr/local/bin/k3s
+  register: k3s_check
+
+- name: Install K3s
+  shell: curl -sfL https://get.k3s.io | sh -
+  when: not k3s_check.stat.exists
+
+- name: Wait for K3s node to be ready
+  command: k3s kubectl get nodes
+  register: k3s_nodes
+  until: '" Ready " in k3s_nodes.stdout'
+  retries: 10
+  delay: 10
+  changed_when: false
+
+- name: Ensure .kube directory exists for ubuntu user
+  file:
+    path: /home/ubuntu/.kube
+    state: directory
+    owner: ubuntu
+    group: ubuntu
+    mode: '0700'
+
+- name: Copy kubeconfig to ubuntu user
+  copy:
+    src: /etc/rancher/k3s/k3s.yaml
+    dest: /home/ubuntu/.kube/config
+    remote_src: yes
+    owner: ubuntu
+    group: ubuntu
+    mode: '0600'

@@ -1,0 +1,21 @@
+---
+- name: Create argocd namespace
+  command: k3s kubectl create namespace argocd
+  register: argocd_ns
+  failed_when: argocd_ns.rc != 0 and 'AlreadyExists' not in argocd_ns.stderr
+  changed_when: argocd_ns.rc == 0
+
+- name: Install ArgoCD
+  command: k3s kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+  register: argocd_install
+  changed_when: '"created" in argocd_install.stdout or "configured" in argocd_install.stdout'
+
+- name: Wait for ArgoCD server pod to be ready
+  command: k3s kubectl wait --for=condition=Ready pods --all -n argocd --timeout=300s
+  changed_when: false
+
+- name: Install ArgoCD CLI
+  get_url:
+    url: https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+    dest: /usr/local/bin/argocd
+    mode: '0755'

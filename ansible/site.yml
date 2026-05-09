@@ -1,0 +1,11 @@
+---
+- name: Setup D2 Data Intelligence EC2 Server
+  hosts: all
+  become: yes
+  vars_files:
+    - vars/main.yml
+  roles:
+    - system
+    - k3s
+    - argocd
+    - d2_stack

@@ -1,0 +1,3 @@
+---
+git_repo_url: "https://github.com/Healthcare-Monitoring-System/d2-data-intelligence.git" # Update with actual URL or use SSH
+repo_dest: "/opt/d2-data-intelligence"

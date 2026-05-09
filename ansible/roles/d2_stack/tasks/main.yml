@@ -1,0 +1,36 @@
+---
+- name: Clone D2 repository
+  git:
+    repo: '{{ git_repo_url }}'
+    dest: '{{ repo_dest }}'
+    version: main
+    force: yes
+
+- name: Create Kubernetes namespaces (d2, monitoring)
+  command: k3s kubectl create namespace {{ item }}
+  register: k8s_ns
+  failed_when: k8s_ns.rc != 0 and 'AlreadyExists' not in k8s_ns.stderr
+  changed_when: k8s_ns.rc == 0
+  loop:
+    - d2
+    - monitoring
+
+- name: Apply ArgoCD application manifests
+  command: k3s kubectl apply -f {{ repo_dest }}/infra/argocd/{{ item }}
+  register: argo_apps
+  changed_when: '"created" in argo_apps.stdout or "configured" in argo_apps.stdout'
+  loop:
+    - d2-application.yaml
+    - backend-application.yaml
+    - d3-frontend-dashboard-application.yaml
+    - d4-platform-devops-application.yaml
+  ignore_errors: yes
+
+- name: Print ArgoCD initial admin password
+  shell: k3s kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+  register: argocd_pass
+  changed_when: false
+
+- name: Show ArgoCD credentials
+  debug:
+    msg: "ArgoCD initial admin password is: {{ argocd_pass.stdout }}"
