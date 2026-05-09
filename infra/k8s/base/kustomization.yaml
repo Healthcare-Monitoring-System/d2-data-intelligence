@@ -7,7 +7,9 @@ resources:
   - namespace.yaml
   - configmap.yaml
   - postgres.yaml
+  - postgres-public-service.yaml
   - influxdb.yaml
+  - influxdb-public-service.yaml
   - api-deployment.yaml
   - api-ingress.yaml
   - api-ingress-tls.yaml

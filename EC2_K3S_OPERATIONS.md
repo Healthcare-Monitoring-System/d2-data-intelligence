@@ -367,6 +367,83 @@ Org: d2
 Bucket: vitals
 ```
 
+## Public Database Access (Cloudflare DNS + NodePort)
+
+If you must expose PostgreSQL and InfluxDB publicly, this repo now includes **NodePort** services. This will publish the DBs on the EC2 public IP with fixed ports. **Use strong credentials and restrict inbound traffic by IP whenever possible.**
+
+### 1) Apply the NodePort services
+
+These manifests are already in the base kustomization:
+
+- d2-postgres-public (nodePort **30432**)
+- d2-influxdb-public (nodePort **30886**)
+
+Trigger a sync so ArgoCD applies them:
+
+```bash
+sudo kubectl annotate app d2-data-intelligence -n argocd argocd.argoproj.io/refresh=hard --overwrite
+sudo kubectl get svc -n d2 | grep d2-.*public
+```
+
+Expected services:
+
+```text
+d2-postgres-public   NodePort   ...   5432:30432/TCP
+d2-influxdb-public   NodePort   ...   8086:30886/TCP
+```
+
+### 2) Open firewall / security group
+
+Allow inbound TCP on **30432** (Postgres) and **30886** (InfluxDB) to your EC2 instance.
+
+If UFW is enabled on the instance, you can add allow rules (adjust CIDR if you want to restrict to specific IPs):
+
+```bash
+sudo ufw allow 30432/tcp
+sudo ufw allow 30886/tcp
+sudo ufw status
+```
+
+### 3) Cloudflare DNS entries
+
+Cloudflare must be **DNS only** (grey cloud) for raw TCP. Add A records:
+
+```text
+pg.<your-domain>     A   EC2_PUBLIC_IP   DNS only
+influx.<your-domain> A   EC2_PUBLIC_IP   DNS only
+```
+
+If you have IPv6, add AAAA records too.
+
+### 4) Connection strings
+
+PostgreSQL (psql or clients):
+
+```text
+Host: pg.<your-domain>
+Port: 30432
+Database: d2_vitals
+Username: value of DB_USER in d2-secrets
+Password: value of DB_PASSWORD in d2-secrets
+```
+
+InfluxDB UI:
+
+```text
+http://influx.<your-domain>:30886
+```
+
+InfluxDB API token (required for writes/queries):
+
+```text
+INFLUX_TOKEN from d2-secrets
+```
+
+### Notes
+
+- Cloudflare does not proxy TCP unless you use Spectrum. Use DNS-only records.
+- Keep PostgreSQL SSL/TLS enabled for internet access and prefer allow-listing trusted IPs.
+
 ## Kafka Certs And Model Files
 
 Check that the Kafka certificate secret exists:
