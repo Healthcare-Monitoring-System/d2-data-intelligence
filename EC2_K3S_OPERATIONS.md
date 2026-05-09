@@ -277,7 +277,7 @@ sudo kubectl run d2-health-check --rm -i --restart=Never --image=curlimages/curl
 Port-forward the D2 API to your laptop:
 
 ```bash
-ssh -L 18000:127.0.0.1:18000 ec2 "sudo kubectl -n d2 port-forward svc/d2-api 18000:8000 --address 127.0.0.1"
+ssh -L 18000:127.0.0.1:18000 ubuntu@52.77.254.88 "sudo kubectl -n d2 port-forward svc/d2-api 18000:8000 --address 127.0.0.1"
 ```
 
 Then open:
@@ -294,10 +294,32 @@ Press `Ctrl+C` to close the tunnel.
 
 Use these tunnels for database tools such as DBeaver, TablePlus, psql, or the InfluxDB UI. Keep the terminal running while you work.
 
+The EC2 server also runs persistent localhost-only forwarding services:
+
+```text
+EC2 127.0.0.1:15432 -> Kubernetes svc/d2-postgres:5432
+EC2 127.0.0.1:18086 -> Kubernetes svc/d2-influxdb:8086
+```
+
+Check them from the EC2 server:
+
+```bash
+sudo systemctl status d2-postgres-port-forward d2-influxdb-port-forward
+sudo ss -lntp | grep -E ':(15432|18086)\b'
+```
+
+Recommended developer tunnel from laptop:
+
+```bash
+ssh -N -L 15432:127.0.0.1:15432 -L 18086:127.0.0.1:18086 ubuntu@52.77.254.88
+```
+
+Then configure local database software to connect to `127.0.0.1:15432` for PostgreSQL or `127.0.0.1:18086` for InfluxDB.
+
 PostgreSQL:
 
 ```bash
-ssh -L 15432:127.0.0.1:15432 ec2 "sudo kubectl -n d2 port-forward svc/d2-postgres 15432:5432 --address 127.0.0.1"
+ssh -L 15432:127.0.0.1:15432 ubuntu@52.77.254.88 "sudo kubectl -n d2 port-forward svc/d2-postgres 15432:5432 --address 127.0.0.1"
 ```
 
 PostgreSQL connection settings:
@@ -321,7 +343,7 @@ sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_PASSWORD}' | bas
 InfluxDB:
 
 ```bash
-ssh -L 18086:127.0.0.1:18086 ec2 "sudo kubectl -n d2 port-forward svc/d2-influxdb 18086:8086 --address 127.0.0.1"
+ssh -L 18086:127.0.0.1:18086 ubuntu@52.77.254.88 "sudo kubectl -n d2 port-forward svc/d2-influxdb 18086:8086 --address 127.0.0.1"
 ```
 
 Then open:
