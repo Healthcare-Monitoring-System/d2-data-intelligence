@@ -1,0 +1,15 @@
+# Headless Prometheus scrape target for worker /metrics (ML + Kafka pipeline counters).
+apiVersion: v1
+kind: Service
+metadata:
+  name: d2-worker-metrics
+  labels:
+    app: d2-worker
+    d2-metrics: worker
+spec:
+  selector:
+    app: d2-worker
+  ports:
+    - name: metrics
+      port: 8001
+      targetPort: metrics

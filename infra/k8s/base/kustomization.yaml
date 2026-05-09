@@ -13,5 +13,7 @@ resources:
   - api-ingress-tls.yaml
   - api-service.yaml
   - api-servicemonitor.yaml
+  - worker-metrics-service.yaml
+  - worker-servicemonitor.yaml
   - migrate-job.yaml
   - worker-deployment.yaml
