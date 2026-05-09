@@ -1,10 +1,10 @@
 """
 Tiny SQL migration runner.
 
-Runs every `*.sql` file in this directory in lexicographic order against the
-configured `DATABASE_URL`. The current `0001_init.sql` is **destructive**
-(drops then creates); safe to re-run only when that wipe is acceptable. Promote
-to Alembic if you need incremental, non-wiping migrations.
+Runs every D2-owned analytics `*.sql` file in this directory in lexicographic
+order against the configured `DATABASE_URL`. Shared core identity/domain schema
+is owned by the backend repo. Dev-only standalone bootstrap SQL lives outside
+this migration directory.
 
 Usage:
     python -m d2.db.migrations.run
@@ -25,7 +25,7 @@ from d2.config import get_settings, sync_database_url
 log = logging.getLogger(__name__)
 
 
-MIGRATIONS_TABLE = "schema_migrations"
+MIGRATIONS_TABLE = "d2_schema_migrations"
 
 
 def _ensure_migrations_table(cur) -> None:
@@ -83,18 +83,6 @@ def main() -> int:
                             raise RuntimeError(f"migration changed after apply: {name}")
                         log.info("skipping already-applied %s", name)
                         continue
-
-                    # safety: prevent destructive init from running against non-empty DB
-                    if name == "0001_init.sql":
-                        # if any migration rows exist then this is not a fresh DB
-                        cur.execute(f"SELECT count(1) FROM {MIGRATIONS_TABLE}")
-                        count = cur.fetchone()[0]
-                        if count > 0:
-                            log.error(
-                                "refusing to apply %s on a DB with existing migrations; create an incremental migration instead",
-                                name,
-                            )
-                            raise RuntimeError("cannot apply destructive 0001_init.sql on non-fresh DB")
 
                     to_apply.append((name, content, chksum))
 

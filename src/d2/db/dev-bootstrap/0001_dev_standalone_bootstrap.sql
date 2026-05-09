@@ -1,4 +1,10 @@
 -- =============================================================================
+-- DEV-ONLY STANDALONE BOOTSTRAP.
+--
+-- Do not run this against a shared, staging, or production-like MediPulse DB.
+-- The backend repo owns core identity/domain tables. This file exists only for
+-- disposable local D2 development when no backend schema is available.
+--
 -- Greenfield schema — PostgreSQL 14+ (TIMESTAMPTZ, IDENTITY).
 -- Postgres only (no vitals_readings — time series live in InfluxDB).
 --

@@ -2,8 +2,8 @@
 Data access layer for the API + worker.
 
 Plain SQLAlchemy Core (no ORM models) keeps inserts cheap at 1 msg/sec/device
-and avoids fighting async ORM identity-map quirks. Schema lives in
-`migrations/0001_init.sql`; columns referenced here must match it.
+and avoids fighting async ORM identity-map quirks. Shared core schema lives in
+the backend repo; D2 local standalone bootstrap SQL is dev-only.
 """
 
 from __future__ import annotations

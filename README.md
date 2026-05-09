@@ -106,9 +106,11 @@ pytest
 
 ## Admin Demo Seed
 
-The admin dashboard demo data lives in `src/d2/db/migrations/0002_medipulse_admin_demo_seed.sql`. It is development/demo data only: reruns update deterministic demo rows, keep demo users at `@demo.medipulse.local`, keep demo devices under `DEMO-DEVICE-*`, and do not overwrite real Keycloak-synced users such as `admin@test.com`, `doctor@test.com`, or `patient@test.com`.
+The admin dashboard demo data lives in `src/d2/db/seeds/demo/medipulse_admin_demo_seed.sql`. It is development/demo data only: reruns update deterministic demo rows, keep demo users at `@demo.medipulse.local`, keep demo devices under `DEMO-DEVICE-*`, and do not overwrite real Keycloak-synced users such as `admin@test.com`, `doctor@test.com`, or `patient@test.com`.
 
-Run it with a database URL pointed at a local or disposable development database:
+Core identity/domain schema for shared environments is owned by the backend repo. D2 should not redefine, drop, or overwrite backend-owned tables in production-like databases. D2 schema changes should be limited to analytics/model/vitals-specific tables unless coordinated through the backend migrations. The D2 Kubernetes base does not run D2 SQL migrations automatically; backend deploys own shared schema migration Job.
+
+Run D2-owned analytics migrations with a database URL pointed at a local or disposable development database:
 
 ```powershell
 $env:PYTHONPATH = "src"
@@ -116,13 +118,42 @@ $env:DATABASE_URL = "postgresql://..."
 python -m d2.db.migrations.run
 ```
 
-The migration runner applies every SQL file in `src/d2/db/migrations` in lexicographic order. `0001_init.sql` is destructive and intended for empty/local databases, so do not use the full migration runner against production-like data unless you intend to reset it. To apply only the idempotent demo seed to an existing development database, run the SQL file directly with `psql`:
+The migration runner applies every SQL file in `src/d2/db/migrations` in lexicographic order. This folder must not contain backend-owned core auth/domain schema. To apply only the idempotent demo seed to an existing development database, run the SQL file directly with `psql`:
 
 ```bash
-psql "$DATABASE_URL" -f src/d2/db/migrations/0002_medipulse_admin_demo_seed.sql
+psql "$DATABASE_URL" -f src/d2/db/seeds/demo/medipulse_admin_demo_seed.sql
+```
+
+or:
+
+```bash
+DATABASE_URL="postgresql://..." scripts/run-demo-seed.sh
 ```
 
 The seed prints verification counts at the end for demo users, doctors, patients, devices, alerts, and preserved real users. Expected demo counts are 21 users, 10 doctors, 10 patients, 10 devices, and 20 alerts.
+
+Validation queries:
+
+```sql
+SELECT email, keycloak_sub, role
+FROM users
+WHERE email IN ('admin@test.com', 'doctor@test.com', 'patient@test.com')
+ORDER BY email;
+
+SELECT count(*) AS demo_users
+FROM users
+WHERE email LIKE '%@demo.medipulse.local';
+
+SELECT count(*) AS demo_users_with_keycloak_sub
+FROM users
+WHERE email LIKE '%@demo.medipulse.local'
+  AND keycloak_sub IS NOT NULL;
+
+SELECT column_name
+FROM information_schema.columns
+WHERE table_name = 'users'
+  AND column_name = 'keycloak_sub';
+```
 
 ## Repo layout
 

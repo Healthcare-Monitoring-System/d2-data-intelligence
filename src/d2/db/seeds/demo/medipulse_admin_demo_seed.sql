@@ -13,43 +13,19 @@
 
 BEGIN;
 
--- Schema compatibility for databases created before the backend Keycloak sync
--- migration restored identity cache columns.
-ALTER TABLE users ADD COLUMN IF NOT EXISTS email text;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS keycloak_sub text;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS first_name text;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS last_name text;
-
-UPDATE users
-SET email = 'local-user-' || id::text || '@placeholder.invalid'
-WHERE email IS NULL OR btrim(email) = '';
-
-UPDATE users
-SET first_name = 'Unknown'
-WHERE first_name IS NULL OR btrim(first_name) = '';
-
-UPDATE users
-SET last_name = 'User'
-WHERE last_name IS NULL OR btrim(last_name) = '';
-
-ALTER TABLE users ALTER COLUMN email SET NOT NULL;
-ALTER TABLE users ALTER COLUMN first_name SET NOT NULL;
-ALTER TABLE users ALTER COLUMN last_name SET NOT NULL;
-
+-- The backend repo owns the core identity schema. This seed refuses to run if
+-- the backend Keycloak identity migration has not been applied.
 DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conrelid = 'users'::regclass AND conname = 'users_email_key'
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_name = 'users'
+      AND column_name IN ('email', 'first_name', 'last_name', 'keycloak_sub')
+    GROUP BY table_name
+    HAVING count(*) = 4
   ) THEN
-    ALTER TABLE users ADD CONSTRAINT users_email_key UNIQUE (email);
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conrelid = 'users'::regclass AND conname = 'users_keycloak_sub_key'
-  ) THEN
-    ALTER TABLE users ADD CONSTRAINT users_keycloak_sub_key UNIQUE (keycloak_sub);
+    RAISE EXCEPTION 'Backend identity migration is required before running demo seed';
   END IF;
 END $$;
 
@@ -380,3 +356,13 @@ SELECT 'real users preserved' AS check_name, email, keycloak_sub, role
 FROM users
 WHERE email IN ('admin@test.com', 'doctor@test.com', 'patient@test.com')
 ORDER BY email;
+
+SELECT 'keycloak_sub column exists' AS check_name, count(*) AS count
+FROM information_schema.columns
+WHERE table_name = 'users'
+  AND column_name = 'keycloak_sub';
+
+SELECT 'demo keycloak_sub null' AS check_name, count(*) AS count
+FROM users
+WHERE email LIKE '%@demo.medipulse.local'
+  AND keycloak_sub IS NOT NULL;
