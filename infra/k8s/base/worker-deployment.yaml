@@ -28,7 +28,7 @@ spec:
               mountPath: /checkpoints
       containers:
         - name: worker
-          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-67db1b00055570b6e2b60d754b689ab66f6c2ce8
+          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-d457c4a0d2d37b7f5aa35f5c7d7ae30200eca07a
           imagePullPolicy: Always
           ports:
             - name: metrics
