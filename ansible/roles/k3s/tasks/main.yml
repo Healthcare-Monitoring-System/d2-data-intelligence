@@ -32,3 +32,11 @@
     owner: ubuntu
     group: ubuntu
     mode: '0600'
+
+- name: Set KUBECONFIG environment variable for ubuntu user
+  lineinfile:
+    path: /home/ubuntu/.bashrc
+    line: "export KUBECONFIG=/home/ubuntu/.kube/config"
+    create: yes
+    owner: ubuntu
+    group: ubuntu
