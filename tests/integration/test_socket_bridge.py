@@ -27,19 +27,17 @@ def server():
     
     yield "http://127.0.0.1:8889"
 
-@pytest.mark.asyncio
-async def test_socket_connection_success(server):
-    sio = socketio.AsyncClient()
-    await sio.connect(server)
+def test_socket_connection_success(server):
+    sio = socketio.Client()
+    sio.connect(server)
     assert sio.sid is not None
-    await sio.disconnect()
+    sio.disconnect()
 
-@pytest.mark.asyncio
-async def test_socket_join_room(server):
-    sio = socketio.AsyncClient()
-    await sio.connect(server)
+def test_socket_join_room(server):
+    sio = socketio.Client()
+    sio.connect(server)
     
-    await sio.emit("join_room", {"roomId": "patient:123"})
-    await asyncio.sleep(0.1)
+    sio.emit("join_room", {"roomId": "patient:123"})
+    time.sleep(0.1)
     
-    await sio.disconnect()
+    sio.disconnect()
