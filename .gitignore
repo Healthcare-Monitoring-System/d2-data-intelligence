@@ -18,8 +18,6 @@ dist/
 *.spec
 
 # Secrets and local config (copy from .env.example)
-.env
-.env.*
 !.env.example
 
 # TLS / Kafka certs (never commit private keys)
@@ -51,7 +49,6 @@ data/raw/*
 
 # IDE / OS
 .idea/
-.vscode/
 *.swp
 .DS_Store
 Thumbs.db
@@ -73,3 +70,5 @@ htmlcov/
 # Keep directory placeholders
 !data/raw/.gitkeep
 !data/processed/.gitkeep
+config.bat
+node_modules
