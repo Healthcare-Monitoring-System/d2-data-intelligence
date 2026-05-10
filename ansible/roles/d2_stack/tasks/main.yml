@@ -1,24 +1,10 @@
 ---
-- name: Ensure root .ssh directory exists
-  file:
-    path: /root/.ssh
-    state: directory
-    mode: '0700'
-
-- name: Copy local GitHub SSH key for deployment
-  copy:
-    src: ~/.ssh/id_ed25519
-    dest: /root/.ssh/github_deploy_key
-    mode: '0600'
-
-- name: Clone D2 repository
+- name: Clone D2 repository using PAT
   git:
-    repo: '{{ git_repo_url }}'
-    dest: '{{ repo_dest }}'
+    repo: "https://{{ github_username | urlencode }}:{{ github_pat | urlencode }}@github.com/Healthcare-Monitoring-System/d2-data-intelligence.git"
+    dest: "{{ repo_dest }}"
     version: main
     force: yes
-    key_file: /root/.ssh/github_deploy_key
-    accept_hostkey: yes
 
 - name: Create Kubernetes namespaces (d2, monitoring)
   command: k3s kubectl create namespace {{ item }}
@@ -28,6 +14,21 @@
   loop:
     - d2
     - monitoring
+
+- name: Configure ArgoCD with GitHub PAT
+  command: >
+    k3s kubectl create secret generic github-repo-secret 
+    -n argocd 
+    --from-literal=url={{ git_repo_url }} 
+    --from-literal=username={{ github_username }} 
+    --from-literal=password={{ github_pat }} 
+  register: argocd_secret
+  failed_when: argocd_secret.rc != 0 and 'AlreadyExists' not in argocd_secret.stderr
+  changed_when: argocd_secret.rc == 0
+
+- name: Label ArgoCD repository secret
+  command: k3s kubectl label secret github-repo-secret -n argocd argocd.argoproj.io/secret-type=repository --overwrite
+  changed_when: false
 
 - name: Apply ArgoCD application manifests
   command: k3s kubectl apply -f {{ repo_dest }}/infra/argocd/{{ item }}
