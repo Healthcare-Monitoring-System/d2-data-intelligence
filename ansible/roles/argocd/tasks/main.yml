@@ -6,7 +6,7 @@
   changed_when: argocd_ns.rc == 0
 
 - name: Install ArgoCD
-  command: k3s kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+  command: k3s kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
   register: argocd_install
   changed_when: '"created" in argocd_install.stdout or "configured" in argocd_install.stdout'
 
