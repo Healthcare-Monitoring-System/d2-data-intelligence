@@ -11,7 +11,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: migrate
-          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-45323b2e01fd4cd4f977cf04e392096bb2dfc2ff
+          image: ghcr.io/healthcare-monitoring-system/d2-data-intelligence:sha-565242312441a3d8ae49aae62031bb8998d3839b
           imagePullPolicy: Always
           command:
             - python
