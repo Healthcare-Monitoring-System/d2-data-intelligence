@@ -322,6 +322,7 @@ _LIST_ALERTS_LIVE = text(
     FROM alerts a
     LEFT JOIN patients p ON p.id = a.patient_id
     LEFT JOIN users u ON u.id = p.user_id
+    WHERE (:patient_id::int IS NULL OR a.patient_id = :patient_id)
     ORDER BY a.ts DESC
     LIMIT :limit
     """
@@ -505,8 +506,8 @@ async def fetch_vitals_for_patient_range(
     return [dict(r) for r in result.mappings().all()]
 
 
-async def list_live_alerts(session: AsyncSession, limit: int = 500) -> list[dict[str, Any]]:
-    result = await session.execute(_LIST_ALERTS_LIVE, {"limit": limit})
+async def list_live_alerts(session: AsyncSession, limit: int = 500, patient_id: int | None = None) -> list[dict[str, Any]]:
+    result = await session.execute(_LIST_ALERTS_LIVE, {"limit": limit, "patient_id": patient_id})
     return [dict(r) for r in result.mappings().all()]
 
 

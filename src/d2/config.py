@@ -90,6 +90,11 @@ class Settings(BaseSettings):
     # Optional Keycloak checks (D4 will supply values)
     keycloak_well_known_url: str | None = None
 
+    # CORS and Socket.IO
+    cors_allow_origins: str | None = None
+    socketio_allow_origins: str | None = None
+    socketio_require_auth: bool = False
+
     @model_validator(mode="after")
     def ensure_asyncpg_driver_in_database_url(self) -> Self:
         """SQLAlchemy AsyncEngine requires asyncpg. Supabase / dashboards often paste

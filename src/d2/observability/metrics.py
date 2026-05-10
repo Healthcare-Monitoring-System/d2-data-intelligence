@@ -115,3 +115,20 @@ D2_MODEL_INFERENCE_FAILURES_TOTAL = Counter(
     "Number of model inference failures (by model).",
     labelnames=("model", "stage"),
 )
+
+ALERTS_DELIVERED = Counter(
+    "d2_alerts_delivered_total",
+    "Alerts successfully broadcast to Socket.IO clients.",
+    labelnames=("severity",)
+)
+
+ALERTS_DELIVERY_FAILED = Counter(
+    "d2_alerts_delivery_failed_total",
+    "Alerts that failed to broadcast to Socket.IO clients.",
+    labelnames=("severity",)
+)
+
+ALERTS_ACKNOWLEDGED = Counter(
+    "d2_alerts_acknowledged_total",
+    "Alerts explicitly acknowledged by a user via the API."
+)
