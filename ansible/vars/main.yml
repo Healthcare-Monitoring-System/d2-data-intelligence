@@ -1,5 +1,5 @@
 ---
 github_username: "x-access-token"
-github_pat: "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"
+github_pat: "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"
 git_repo_url: "https://github.com/Healthcare-Monitoring-System/d2-data-intelligence.git"
 repo_dest: "/opt/d2-data-intelligence"
