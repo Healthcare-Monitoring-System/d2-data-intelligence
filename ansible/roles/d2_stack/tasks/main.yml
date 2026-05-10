@@ -15,6 +15,10 @@
     - d2
     - monitoring
 
+- name: Delete existing ArgoCD repository secret (for idempotency)
+  command: k3s kubectl delete secret github-repo-secret -n argocd --ignore-not-found
+  changed_when: false
+
 - name: Configure ArgoCD with GitHub PAT
   command: >
     k3s kubectl create secret generic github-repo-secret 
