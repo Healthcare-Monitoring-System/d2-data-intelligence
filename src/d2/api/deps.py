@@ -1,16 +1,8 @@
-"""
-FastAPI dependencies: settings, database sessions, (future) auth.
-
-`get_db` yields one async SQLAlchemy session per request. Auth is a stub until
-D4 wires Keycloak — routes that need it should still `Depends(get_current_user)`
-so the call site doesn't change later.
-"""
-
 from __future__ import annotations
 
 from typing import Annotated, AsyncIterator
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from d2.config import Settings, get_settings
@@ -41,3 +33,26 @@ async def get_current_user() -> dict[str, str]:
 
 
 CurrentUser = Annotated[dict, Depends(get_current_user)]
+
+
+def require_roles(*allowed_roles: str):
+    """FastAPI dependency factory — returns a Depends() that enforces role access.
+
+    Usage:
+        @router.get("/path", dependencies=[Depends(require_roles("doctor", "admin"))])
+        async def handler(user: dict = Depends(require_roles("doctor", "admin"))):
+            ...
+
+    While get_current_user is a stub, all roles pass. Once D4 wires real JWT
+    validation, this will enforce actual Keycloak roles without changing call sites.
+    """
+    async def _check(user: dict = Depends(get_current_user)) -> dict:
+        role = str(user.get("role") or "").lower()
+        if allowed_roles and role not in [r.lower() for r in allowed_roles]:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{role}' is not permitted. Required: {list(allowed_roles)}",
+            )
+        return user
+
+    return Depends(_check)
