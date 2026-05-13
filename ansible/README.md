@@ -21,7 +21,7 @@ This directory contains Ansible playbooks to completely automate the provisionin
 1. Edit the `inventory.ini` file and replace `YOUR_EC2_IP` with the actual public IP address of your new instance:
    ```ini
    [d2_servers]
-   ec2-server ansible_host=52.77.254.88 ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/id_ed25519
+   ec2-server ansible_host=18.140.213.150 ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/id_ed25519
    ```
 
 2. Run the playbook:
